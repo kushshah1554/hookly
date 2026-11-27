@@ -1,2 +1,4 @@
 pnpm-lock.yaml
 Hookly_Build_Roadmap.md
+packages/db/generated
+packages/db/prisma/migrations

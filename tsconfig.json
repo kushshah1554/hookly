@@ -16,5 +16,11 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["apps/*/src", "packages/*/src", "*.config.ts"]
+  "include": [
+    "apps/*/src",
+    "packages/*/src",
+    "packages/db/prisma",
+    "packages/db/*.config.ts",
+    "*.config.ts"
+  ]
 }

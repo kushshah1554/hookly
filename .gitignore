@@ -10,3 +10,4 @@ coverage/
 *.tfstate
 *.tfstate.*
 floci.env
+packages/db/generated/
