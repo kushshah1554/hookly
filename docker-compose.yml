@@ -1,0 +1,30 @@
+services:
+  floci:
+    image: floci/floci:2.5.0
+    container_name: floci
+    restart: unless-stopped
+    ports:
+      - '4566:4566'
+    environment:
+      FLOCI_STORAGE_MODE: hybrid
+    volumes:
+      - floci-data:/app/data
+
+  # Off by default: run with `docker compose --profile db up -d` if you don't already have Postgres on 5432.
+  postgres:
+    image: postgres:16
+    profiles: [db]
+    restart: unless-stopped
+    ports:
+      - '5432:5432'
+    environment:
+      POSTGRES_USER: hookly
+      POSTGRES_PASSWORD: hookly
+      POSTGRES_DB: hookly
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+volumes:
+  floci-data:
+    external: true # created by hand on Day 0; keeps existing local data
+  postgres-data:

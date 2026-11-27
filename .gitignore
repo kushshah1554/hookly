@@ -1,0 +1,12 @@
+Hookly_Build_Roadmap.md
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+*.log
+.terraform/
+*.tfstate
+*.tfstate.*
+floci.env
