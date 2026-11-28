@@ -1,46 +1,15 @@
 import { Router } from 'express';
 import { PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
-import { SendMessageBatchCommand, type SQSClient } from '@aws-sdk/client-sqs';
-import { Prisma, type Event, type PrismaClient } from '@hookly/db';
-import { idempotencyKeySchema, publishEventSchema, type DeliveryMessage } from '@hookly/shared';
+import { Prisma, type Event } from '@hookly/db';
+import { idempotencyKeySchema, publishEventSchema } from '@hookly/shared';
 import { HttpError, parse } from './http.js';
+import { enqueueDeliveries, type QueueDeps } from './queue.js';
 
-export type EventsDeps = {
-  db: PrismaClient;
-  sqs: SQSClient;
-  s3: S3Client;
-  queueUrl: string;
-  payloadBucket: string;
-};
+export type EventsDeps = QueueDeps & { s3: S3Client; payloadBucket: string };
 
-const SQS_BATCH_SIZE = 10;
-
-export function eventsRouter({ db, sqs, s3, queueUrl, payloadBucket }: EventsDeps) {
+export function eventsRouter(deps: EventsDeps) {
+  const { db, s3, payloadBucket } = deps;
   const router = Router();
-
-  /** Sends one message per delivery, then marks the sent ones queued. Unsent ones stay pending for the sweeper. */
-  async function enqueue(deliveryIds: string[]): Promise<void> {
-    const sent: string[] = [];
-    for (let i = 0; i < deliveryIds.length; i += SQS_BATCH_SIZE) {
-      const batch = deliveryIds.slice(i, i + SQS_BATCH_SIZE);
-      const result = await sqs.send(
-        new SendMessageBatchCommand({
-          QueueUrl: queueUrl,
-          Entries: batch.map((deliveryId) => ({
-            Id: deliveryId,
-            MessageBody: JSON.stringify({ deliveryId } satisfies DeliveryMessage),
-          })),
-        }),
-      );
-      for (const s of result.Successful ?? []) if (s.Id) sent.push(s.Id);
-      for (const f of result.Failed ?? []) console.error('SQS send failed', f);
-    }
-    // Only pending -> queued: the worker may already have delivered it.
-    await db.delivery.updateMany({
-      where: { id: { in: sent }, status: 'pending' },
-      data: { status: 'queued' },
-    });
-  }
 
   async function archive(event: Event): Promise<void> {
     const date = event.createdAt.toISOString().slice(0, 10);
@@ -93,7 +62,7 @@ export function eventsRouter({ db, sqs, s3, queueUrl, payloadBucket }: EventsDep
     // unsent deliveries stay pending and the sweeper re-enqueues them.
     // shortcut: a failed S3 archive is only logged; add a retry if the archive becomes load-bearing.
     const [queued, archived] = await Promise.allSettled([
-      enqueue(created.deliveryIds),
+      enqueueDeliveries(deps, created.deliveryIds),
       archive(created.event),
     ]);
     if (queued.status === 'rejected') console.error('enqueue failed', queued.reason);
