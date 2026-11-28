@@ -27,3 +27,15 @@ export const updateEndpointSchema = z
 
 export type CreateEndpointInput = z.infer<typeof createEndpointSchema>;
 export type UpdateEndpointInput = z.infer<typeof updateEndpointSchema>;
+
+export const publishEventSchema = z.strictObject({
+  type: eventType,
+  payload: z.record(z.string(), z.json()),
+});
+
+export const idempotencyKeySchema = z.string().trim().min(1).max(255);
+
+/** Body of every SQS delivery message; the worker loads everything else from PostgreSQL. */
+export type DeliveryMessage = { deliveryId: string };
+
+export type PublishEventInput = z.infer<typeof publishEventSchema>;
