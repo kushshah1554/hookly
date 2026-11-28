@@ -1,0 +1,12 @@
+**/node_modules
+**/generated
+**/dist
+**/coverage
+.git
+.env
+.env.*
+*.md
+infra
+load-tests
+docs
+test

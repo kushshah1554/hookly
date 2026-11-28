@@ -1,0 +1,68 @@
+/**
+ * Creates the delivery queue, its DLQ, and the payload bucket. Safe to re-run.
+ * Names come from SQS_DELIVERY_QUEUE_URL and S3_PAYLOAD_BUCKET, so they always match the API's config.
+ * shortcut: hand-rolled for local Floci until Week 3, when Terraform owns these resources.
+ */
+import { CreateBucketCommand, HeadBucketCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  CreateQueueCommand,
+  GetQueueAttributesCommand,
+  ListQueuesCommand,
+  SetQueueAttributesCommand,
+  SQSClient,
+} from '@aws-sdk/client-sqs';
+
+const MAX_RECEIVE_COUNT = 8; // attempts before SQS moves a message to the DLQ
+
+function required(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is not set`);
+  return value;
+}
+
+const queueName = new URL(required('SQS_DELIVERY_QUEUE_URL')).pathname.split('/').at(-1) ?? '';
+if (!queueName) throw new Error('SQS_DELIVERY_QUEUE_URL has no queue name');
+const bucket = required('S3_PAYLOAD_BUCKET');
+// Floci's queue URLs say localhost, which is wrong inside a container: use the configured endpoint.
+const sqs = new SQSClient({ useQueueUrlAsEndpoint: false });
+const s3 = new S3Client({ forcePathStyle: true });
+
+// Floci may still be starting (e.g. under docker compose): wait up to 30s.
+for (let i = 0; ; i++) {
+  try {
+    await sqs.send(new ListQueuesCommand({}));
+    break;
+  } catch (err) {
+    if (i >= 30) throw err;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
+const { QueueUrl: dlqUrl } = await sqs.send(
+  new CreateQueueCommand({ QueueName: `${queueName}-dlq` }),
+);
+const { Attributes } = await sqs.send(
+  new GetQueueAttributesCommand({ QueueUrl: dlqUrl, AttributeNames: ['QueueArn'] }),
+);
+const { QueueUrl } = await sqs.send(new CreateQueueCommand({ QueueName: queueName }));
+await sqs.send(
+  new SetQueueAttributesCommand({
+    QueueUrl,
+    Attributes: {
+      RedrivePolicy: JSON.stringify({
+        deadLetterTargetArn: Attributes?.QueueArn,
+        maxReceiveCount: String(MAX_RECEIVE_COUNT),
+      }),
+    },
+  }),
+);
+
+try {
+  await s3.send(new HeadBucketCommand({ Bucket: bucket }));
+} catch {
+  await s3.send(new CreateBucketCommand({ Bucket: bucket }));
+}
+
+console.log(
+  `Ready: queue ${queueName} (+ ${queueName}-dlq, maxReceiveCount ${MAX_RECEIVE_COUNT}), bucket ${bucket}`,
+);

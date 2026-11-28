@@ -16,12 +16,23 @@ const local = Boolean(process.env.AWS_ENDPOINT_URL);
 
 const deps = {
   db: createPrisma(),
-  sqs: new SQSClient({}),
+  // Floci's queue URLs say localhost, which is wrong inside a container: always use the configured endpoint.
+  sqs: new SQSClient({ useQueueUrlAsEndpoint: !local }),
   s3: new S3Client({ forcePathStyle: local }),
   queueUrl: required('SQS_DELIVERY_QUEUE_URL'),
   payloadBucket: required('S3_PAYLOAD_BUCKET'),
   allowHttp: process.env.NODE_ENV !== 'production',
 };
 
-createApp(deps).listen(port, () => console.log(`API listening on :${port}`));
-startSweeper(deps);
+const server = createApp(deps).listen(port, () => console.log(`API listening on :${port}`));
+const stopSweeper = startSweeper(deps);
+
+// Docker/ECS send SIGTERM on stop: finish in-flight requests, then close the DB pool.
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.once(signal, () => {
+    console.log(`${signal} received, shutting down`);
+    stopSweeper();
+    server.close(() => void deps.db.$disconnect().finally(() => process.exit(0)));
+    setTimeout(() => process.exit(1), 10_000).unref();
+  });
+}

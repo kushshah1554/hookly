@@ -18,6 +18,7 @@
   },
   "include": [
     "apps/*/src",
+    "apps/*/scripts",
     "packages/*/src",
     "packages/db/prisma",
     "packages/db/*.config.ts",

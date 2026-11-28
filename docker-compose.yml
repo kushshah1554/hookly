@@ -1,3 +1,22 @@
+# `docker compose up` starts Floci, creates the queues and bucket, migrates the database, and runs the API.
+# PostgreSQL: set COMPOSE_DATABASE_URL in .env to use your own server, or add `--profile db` to start one here.
+
+x-app-env: &app-env
+  NODE_ENV: development
+  DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql://hookly:hookly@postgres:5432/hookly}
+  AWS_ENDPOINT_URL: http://floci:4566
+  AWS_REGION: us-east-1
+  AWS_ACCESS_KEY_ID: test
+  AWS_SECRET_ACCESS_KEY: test
+  SQS_DELIVERY_QUEUE_URL: http://floci:4566/000000000000/hookly-deliveries
+  S3_PAYLOAD_BUCKET: hookly-payloads
+
+x-app: &app
+  image: hookly-api
+  environment: *app-env
+  extra_hosts:
+    - 'host.docker.internal:host-gateway' # reach a Postgres running on the host
+
 services:
   floci:
     image: floci/floci:2.5.0
@@ -10,7 +29,36 @@ services:
     volumes:
       - floci-data:/app/data
 
-  # Off by default: run with `docker compose --profile db up -d` if you don't already have Postgres on 5432.
+  init-aws:
+    <<: *app
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    command: ['node_modules/.bin/tsx', 'scripts/init-aws.ts']
+    depends_on:
+      floci:
+        condition: service_started
+
+  migrate:
+    <<: *app
+    working_dir: /app/packages/db
+    command: ['node_modules/.bin/prisma', 'migrate', 'deploy']
+    depends_on:
+      init-aws:
+        condition: service_completed_successfully # also ensures the image is built first
+      postgres:
+        condition: service_started
+        required: false
+
+  api:
+    <<: *app
+    restart: unless-stopped
+    ports:
+      - '3000:3000'
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
   postgres:
     image: postgres:16
     profiles: [db]
