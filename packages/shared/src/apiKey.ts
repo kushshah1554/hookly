@@ -23,3 +23,8 @@ export function apiKeyMatchesHash(key: string, storedHash: string): boolean {
   const stored = Buffer.from(storedHash, 'hex');
   return presented.length === stored.length && timingSafeEqual(presented, stored);
 }
+
+/** Signing secret for an endpoint. Stored as-is: HMAC signing needs the raw value. */
+export function generateEndpointSecret(): string {
+  return `whsec_${randomBytes(32).toString('base64url')}`;
+}
