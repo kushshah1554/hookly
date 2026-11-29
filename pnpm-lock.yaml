@@ -66,7 +66,20 @@ importers:
 
   apps/mock-receiver: {}
 
-  apps/worker: {}
+  apps/worker:
+    dependencies:
+      '@aws-sdk/client-sqs':
+        specifier: ^3.1178.0
+        version: 3.1178.0
+      '@hookly/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@hookly/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
 
   packages/db:
     dependencies:

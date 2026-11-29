@@ -36,6 +36,7 @@ export const publishEventSchema = z.strictObject({
 export const idempotencyKeySchema = z.string().trim().min(1).max(255);
 
 /** Body of every SQS delivery message; the worker loads everything else from PostgreSQL. */
-export type DeliveryMessage = { deliveryId: string };
+export const deliveryMessageSchema = z.object({ deliveryId: z.uuid() });
+export type DeliveryMessage = z.infer<typeof deliveryMessageSchema>;
 
 export type PublishEventInput = z.infer<typeof publishEventSchema>;
