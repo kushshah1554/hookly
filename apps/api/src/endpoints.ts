@@ -6,6 +6,7 @@ import {
   createEndpointSchema,
   generateEndpointSecret,
   updateEndpointSchema,
+  type UrlPolicy,
 } from '@hookly/shared';
 import { HttpError, parse } from './http.js';
 
@@ -14,11 +15,11 @@ const idParam = z.uuid();
 // The secret is returned only when the caller needs it: on create and on a single GET.
 const toPublic = ({ secret: _secret, appId: _appId, ...rest }: Endpoint) => rest;
 
-export function endpointsRouter(db: PrismaClient, opts: { allowHttp: boolean }) {
+export function endpointsRouter(db: PrismaClient, urlPolicy: UrlPolicy) {
   const router = Router();
 
   async function validUrl(raw: string): Promise<string> {
-    const check = await checkWebhookUrl(raw, opts);
+    const check = await checkWebhookUrl(raw, urlPolicy);
     if (!check.ok) throw new HttpError(400, 'invalid_url', `url ${check.reason}`);
     return check.url;
   }

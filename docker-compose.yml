@@ -3,6 +3,7 @@
 
 x-app-env: &app-env
   NODE_ENV: development
+  ALLOW_PRIVATE_WEBHOOK_HOSTS: mock-receiver
   DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql://hookly:hookly@postgres:5432/hookly}
   AWS_ENDPOINT_URL: http://floci:4566
   AWS_REGION: us-east-1

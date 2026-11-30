@@ -1,6 +1,7 @@
 import { S3Client } from '@aws-sdk/client-s3';
 import { SQSClient } from '@aws-sdk/client-sqs';
 import { createPrisma } from '@hookly/db';
+import { urlPolicyFromEnv } from '@hookly/shared';
 import { createApp } from './app.js';
 import { startSweeper } from './sweeper.js';
 
@@ -21,7 +22,7 @@ const deps = {
   s3: new S3Client({ forcePathStyle: local }),
   queueUrl: required('SQS_DELIVERY_QUEUE_URL'),
   payloadBucket: required('S3_PAYLOAD_BUCKET'),
-  allowHttp: process.env.NODE_ENV !== 'production',
+  urlPolicy: urlPolicyFromEnv(),
 };
 
 const server = createApp(deps).listen(port, () => console.log(`API listening on :${port}`));

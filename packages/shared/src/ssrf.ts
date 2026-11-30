@@ -44,14 +44,28 @@ export function isBlockedAddress(address: string): boolean {
 
 export type UrlCheck = { ok: true; url: string } | { ok: false; reason: string };
 
+export type UrlPolicy = {
+  allowHttp: boolean;
+  /** Hostnames exempt from the private-address check, e.g. a local mock receiver. Dev only. */
+  allowPrivateHosts?: string[];
+};
+
+/** Production: https only, no exemptions. Elsewhere: http allowed, plus ALLOW_PRIVATE_WEBHOOK_HOSTS. */
+export function urlPolicyFromEnv(env: NodeJS.ProcessEnv = process.env): UrlPolicy {
+  if (env.NODE_ENV === 'production') return { allowHttp: false, allowPrivateHosts: [] };
+  const hosts = (env.ALLOW_PRIVATE_WEBHOOK_HOSTS ?? '')
+    .split(',')
+    .map((h) => h.trim().toLowerCase());
+  return { allowHttp: true, allowPrivateHosts: hosts.filter(Boolean) };
+}
+
 /**
  * Validates a webhook URL and that every address its host resolves to is public.
- * shortcut: checks at save time only; the worker must re-check at send time to stop DNS rebinding.
+ * The API checks on save and the worker again right before each send (DNS can change in between).
+ * shortcut: fetch resolves DNS again after this check, so a very fast DNS rebind can still slip
+ * through; pinning the checked IP needs a custom undici dispatcher.
  */
-export async function checkWebhookUrl(
-  raw: string,
-  opts: { allowHttp: boolean },
-): Promise<UrlCheck> {
+export async function checkWebhookUrl(raw: string, opts: UrlPolicy): Promise<UrlCheck> {
   let url: URL;
   try {
     url = new URL(raw);
@@ -64,6 +78,8 @@ export async function checkWebhookUrl(
   if (url.username || url.password) return { ok: false, reason: 'must not contain credentials' };
 
   const host = url.hostname.replace(/^\[|\]$/g, '');
+  if (opts.allowPrivateHosts?.includes(host.toLowerCase()))
+    return { ok: true, url: url.toString() };
   let addresses: string[];
   if (isIP(host)) {
     addresses = [host];

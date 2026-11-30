@@ -31,7 +31,14 @@ beforeAll(async () => {
   await s3.send(new CreateBucketCommand({ Bucket: payloadBucket })).catch((err: Error) => {
     if (err.name !== 'BucketAlreadyOwnedByYou' && err.name !== 'BucketAlreadyExists') throw err;
   });
-  server = createApp({ db, sqs, s3, queueUrl, payloadBucket, allowHttp: true }).listen(0);
+  server = createApp({
+    db,
+    sqs,
+    s3,
+    queueUrl,
+    payloadBucket,
+    urlPolicy: { allowHttp: true },
+  }).listen(0);
   base = `http://localhost:${(server.address() as AddressInfo).port}`;
 });
 

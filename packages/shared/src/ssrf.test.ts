@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkWebhookUrl, isBlockedAddress } from './ssrf.js';
+import { checkWebhookUrl, isBlockedAddress, urlPolicyFromEnv } from './ssrf.js';
 
 describe('isBlockedAddress', () => {
   it.each([
@@ -61,4 +61,33 @@ describe('checkWebhookUrl', () => {
       expect((await checkWebhookUrl(url, dev)).ok).toBe(false);
     },
   );
+});
+
+describe('allowPrivateHosts', () => {
+  it('exempts only the listed hostnames', async () => {
+    const opts = { allowHttp: true, allowPrivateHosts: ['mock-receiver', 'localhost'] };
+    expect((await checkWebhookUrl('http://localhost:4000/hook', opts)).ok).toBe(true);
+    expect((await checkWebhookUrl('http://127.0.0.1:4000/hook', opts)).ok).toBe(false);
+    expect((await checkWebhookUrl('http://169.254.169.254/', opts)).ok).toBe(false);
+  });
+});
+
+describe('urlPolicyFromEnv', () => {
+  it('ignores the allowlist and requires https in production', () => {
+    expect(
+      urlPolicyFromEnv({ NODE_ENV: 'production', ALLOW_PRIVATE_WEBHOOK_HOSTS: 'localhost' }),
+    ).toEqual({
+      allowHttp: false,
+      allowPrivateHosts: [],
+    });
+  });
+
+  it('parses the allowlist elsewhere', () => {
+    expect(
+      urlPolicyFromEnv({ ALLOW_PRIVATE_WEBHOOK_HOSTS: ' Localhost, mock-receiver ,' }),
+    ).toEqual({
+      allowHttp: true,
+      allowPrivateHosts: ['localhost', 'mock-receiver'],
+    });
+  });
 });

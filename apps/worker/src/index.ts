@@ -1,7 +1,9 @@
 import { SQSClient } from '@aws-sdk/client-sqs';
 import { createPrisma } from '@hookly/db';
+import { urlPolicyFromEnv } from '@hookly/shared';
 import { createHandler } from './handler.js';
-import { KEEP, runPoller } from './poller.js';
+import { runPoller } from './poller.js';
+import { createDeliver } from './deliver.js';
 
 function required(name: string): string {
   const value = process.env[name];
@@ -14,14 +16,7 @@ const sqs = new SQSClient({ useQueueUrlAsEndpoint: !process.env.AWS_ENDPOINT_URL
 const db = createPrisma();
 const controller = new AbortController();
 
-const handle = createHandler({
-  db,
-  // Placeholder until Day 10 (sending and recording): leave the message so SQS redelivers it.
-  deliver: async (delivery, attempt) => {
-    console.warn(`delivery ${delivery.id} attempt ${attempt}: sending not implemented yet`);
-    return KEEP;
-  },
-});
+const handle = createHandler({ db, deliver: createDeliver({ db, urlPolicy: urlPolicyFromEnv() }) });
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {
