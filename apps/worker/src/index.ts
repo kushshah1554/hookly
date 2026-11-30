@@ -16,7 +16,14 @@ const sqs = new SQSClient({ useQueueUrlAsEndpoint: !process.env.AWS_ENDPOINT_URL
 const db = createPrisma();
 const controller = new AbortController();
 
-const handle = createHandler({ db, deliver: createDeliver({ db, urlPolicy: urlPolicyFromEnv() }) });
+const handle = createHandler({
+  db,
+  deliver: createDeliver({
+    db,
+    urlPolicy: urlPolicyFromEnv(),
+    retryDelayScale: Number(process.env.RETRY_DELAY_SCALE ?? 1),
+  }),
+});
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {

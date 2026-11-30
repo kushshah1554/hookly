@@ -1,7 +1,13 @@
 import type { PrismaClient } from '@hookly/db';
-import { checkWebhookUrl, webhookHeaders, type UrlPolicy } from '@hookly/shared';
+import {
+  checkWebhookUrl,
+  MAX_DELIVERY_ATTEMPTS,
+  webhookHeaders,
+  type UrlPolicy,
+} from '@hookly/shared';
+import { retryDelaySeconds } from './backoff.js';
 import type { Deliver, DeliveryContext } from './handler.js';
-import { DELETE, KEEP } from './poller.js';
+import { DELETE, retryIn } from './poller.js';
 
 export const REQUEST_TIMEOUT_MS = 10_000;
 
@@ -30,10 +36,13 @@ export function createDeliver({
   db,
   urlPolicy,
   timeoutMs = REQUEST_TIMEOUT_MS,
+  retryDelayScale = 1,
 }: {
   db: PrismaClient;
   urlPolicy: UrlPolicy;
   timeoutMs?: number;
+  /** Multiplies every backoff delay; shrink it to test the whole retry chain quickly. */
+  retryDelayScale?: number;
 }): Deliver {
   async function send(delivery: DeliveryContext): Promise<AttemptResult & { blocked: boolean }> {
     const { endpoint, event } = delivery;
@@ -93,6 +102,8 @@ export function createDeliver({
       result.statusCode !== null && result.statusCode >= 200 && result.statusCode < 300;
     const gone = result.statusCode === 410; // receiver says this endpoint no longer exists
     const final = succeeded || gone || blocked;
+    // ApproximateReceiveCount can overcount (a crashed handler still counts), never undercount.
+    const exhausted = !final && attempt >= MAX_DELIVERY_ATTEMPTS;
 
     await db.$transaction([
       db.deliveryAttempt.create({
@@ -103,7 +114,7 @@ export function createDeliver({
         data: {
           attemptCount: { increment: 1 },
           ...(succeeded && { status: 'succeeded', deliveredAt: new Date() }),
-          ...((gone || blocked) && { status: 'failed' }),
+          ...((gone || blocked || exhausted) && { status: 'failed' }),
         },
       }),
       ...(gone
@@ -116,12 +127,19 @@ export function createDeliver({
         : []),
     ]);
 
+    // After the last attempt the message is released at once, and SQS moves it to the DLQ
+    // on its next receive (receive count > maxReceiveCount), where it waits for a replay.
+    const outcome = final
+      ? DELETE
+      : retryIn(exhausted ? 0 : retryDelaySeconds(attempt + 1, retryDelayScale));
+
     console.info(
       `delivery ${delivery.id} attempt ${attempt}: ${result.statusCode ?? '-'} in ${result.durationMs}ms` +
         (result.error ? ` (${result.error})` : '') +
-        (gone ? '; endpoint disabled' : ''),
+        (gone ? '; endpoint disabled' : '') +
+        (exhausted ? '; out of attempts, marked failed, moving to DLQ' : '') +
+        (outcome.action === 'retry' && !exhausted ? `; retry in ${outcome.delaySeconds}s` : ''),
     );
-    // shortcut: a failure just waits out the visibility timeout; Day 11 adds backoff and marks the last attempt failed.
-    return final ? DELETE : KEEP;
+    return outcome;
   };
 }

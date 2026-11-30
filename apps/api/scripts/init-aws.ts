@@ -11,8 +11,10 @@ import {
   SetQueueAttributesCommand,
   SQSClient,
 } from '@aws-sdk/client-sqs';
+import { MAX_DELIVERY_ATTEMPTS } from '@hookly/shared';
 
-const MAX_RECEIVE_COUNT = 8; // attempts before SQS moves a message to the DLQ
+const MAX_RECEIVE_COUNT = MAX_DELIVERY_ATTEMPTS; // SQS dead-letters after the worker's last attempt
+const FOURTEEN_DAYS = String(14 * 24 * 60 * 60); // SQS maximum: keep dead letters long enough to replay
 
 function required(name: string): string {
   const value = process.env[name];
@@ -38,8 +40,15 @@ for (let i = 0; ; i++) {
   }
 }
 
+// Attributes are set after creating: CreateQueue fails if the queue exists with different ones.
 const { QueueUrl: dlqUrl } = await sqs.send(
   new CreateQueueCommand({ QueueName: `${queueName}-dlq` }),
+);
+await sqs.send(
+  new SetQueueAttributesCommand({
+    QueueUrl: dlqUrl,
+    Attributes: { MessageRetentionPeriod: FOURTEEN_DAYS },
+  }),
 );
 const { Attributes } = await sqs.send(
   new GetQueueAttributesCommand({ QueueUrl: dlqUrl, AttributeNames: ['QueueArn'] }),

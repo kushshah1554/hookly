@@ -6,7 +6,7 @@ import { verify } from '@hookly/shared';
 import { createDelivery, truncateAll } from '../../../test/fixtures.js';
 import { testDatabaseUrl } from '../../../test/load-env.js';
 import { createDeliver } from './deliver.js';
-import { DELETE, KEEP } from './poller.js';
+import { DELETE } from './poller.js';
 
 const db = createPrisma(testDatabaseUrl());
 type Received = { path: string; headers: IncomingMessage['headers']; body: string };
@@ -50,6 +50,7 @@ const deliver = createDeliver({
   urlPolicy: { allowHttp: true, allowPrivateHosts: ['localhost'] },
   timeoutMs: 200,
 });
+const isRetry = expect.objectContaining({ action: 'retry' });
 
 async function reload(id: string) {
   const delivery = await db.delivery.findUniqueOrThrow({
@@ -86,7 +87,12 @@ describe('deliver', () => {
 
   it('records a 500 and keeps the message for a retry', async () => {
     const d = await createDelivery(db, { url: `${base}/fail` });
-    expect(await deliver(d, 2)).toBe(KEEP);
+    // Attempt 2 failed, so attempt 3 is due in 2 minutes ±20%.
+    const outcome = await deliver(d, 2);
+    expect(outcome).toMatchObject({ action: 'retry' });
+    const delay = (outcome as { delaySeconds: number }).delaySeconds;
+    expect(delay).toBeGreaterThanOrEqual(96);
+    expect(delay).toBeLessThanOrEqual(144);
     const after = await reload(d.id);
     expect(after.status).toBe('queued');
     expect(after.attemptCount).toBe(1);
@@ -95,7 +101,7 @@ describe('deliver', () => {
 
   it('treats a timeout as a failure', async () => {
     const d = await createDelivery(db, { url: `${base}/slow` });
-    expect(await deliver(d, 1)).toBe(KEEP);
+    expect(await deliver(d, 1)).toEqual(isRetry);
     expect((await reload(d.id)).attempt).toMatchObject({
       statusCode: null,
       error: 'timeout after 200ms',
@@ -108,7 +114,7 @@ describe('deliver', () => {
     const closedPort = (probe.address() as AddressInfo).port;
     probe.close();
     const d = await createDelivery(db, { url: `http://localhost:${closedPort}/hook` });
-    expect(await deliver(d, 1)).toBe(KEEP);
+    expect(await deliver(d, 1)).toEqual(isRetry);
     expect((await reload(d.id)).attempt).toMatchObject({
       statusCode: null,
       error: 'network error: ECONNREFUSED',
@@ -117,7 +123,7 @@ describe('deliver', () => {
 
   it('does not follow redirects', async () => {
     const d = await createDelivery(db, { url: `${base}/redirect` });
-    expect(await deliver(d, 1)).toBe(KEEP);
+    expect(await deliver(d, 1)).toEqual(isRetry);
     expect(received.map((r) => r.path)).toEqual(['/redirect']);
     expect((await reload(d.id)).attempt).toMatchObject({ statusCode: 302, error: 'HTTP 302' });
   });
@@ -144,5 +150,21 @@ describe('deliver', () => {
     const after = await reload(d.id);
     expect(after.status).toBe('failed');
     expect(after.attempt?.error).toMatch(/^blocked: url resolves to a private/);
+  });
+});
+
+describe('deliver on the last attempt', () => {
+  it('marks the delivery failed and releases the message for the DLQ', async () => {
+    const d = await createDelivery(db, { url: `${base}/fail` });
+    expect(await deliver(d, 8)).toEqual({ action: 'retry', delaySeconds: 0 });
+    const after = await reload(d.id);
+    expect(after.status).toBe('failed');
+    expect(after.attempt).toMatchObject({ attemptNo: 8, statusCode: 500 });
+  });
+
+  it('still counts a success on the last attempt', async () => {
+    const d = await createDelivery(db, { url: `${base}/ok` });
+    expect(await deliver(d, 8)).toBe(DELETE);
+    expect((await reload(d.id)).status).toBe('succeeded');
   });
 });

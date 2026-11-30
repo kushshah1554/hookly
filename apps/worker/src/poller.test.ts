@@ -1,11 +1,12 @@
 import {
+  ChangeMessageVisibilityCommand,
   DeleteMessageCommand,
   ReceiveMessageCommand,
   type Message,
   type SQSClient,
 } from '@aws-sdk/client-sqs';
 import { describe, expect, it } from 'vitest';
-import { DELETE, KEEP, runPoller, type Handler } from './poller.js';
+import { DELETE, retryIn, runPoller, type Handler } from './poller.js';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -18,6 +19,7 @@ function fakeSqs(count: number, attributes: Record<string, string> = {}) {
     Attributes: attributes,
   }));
   const deleted: string[] = [];
+  const delayed: [string, number][] = [];
   const batchSizes: number[] = [];
   const sqs = {
     send: async (command: unknown, opts?: { abortSignal?: AbortSignal }) => {
@@ -31,10 +33,13 @@ function fakeSqs(count: number, attributes: Record<string, string> = {}) {
         return { Messages: queue.splice(0, command.input.MaxNumberOfMessages ?? 1) };
       }
       if (command instanceof DeleteMessageCommand) deleted.push(command.input.ReceiptHandle ?? '');
+      if (command instanceof ChangeMessageVisibilityCommand) {
+        delayed.push([command.input.ReceiptHandle ?? '', command.input.VisibilityTimeout ?? -1]);
+      }
       return {};
     },
   } as unknown as Pick<SQSClient, 'send'>;
-  return { sqs, deleted, batchSizes };
+  return { sqs, deleted, delayed, batchSizes };
 }
 
 /** Runs the poller until `done()` is true, then aborts and waits for it to finish. */
@@ -78,20 +83,21 @@ describe('runPoller', () => {
     expect(Math.max(...batchSizes)).toBeLessThanOrEqual(3); // never asks for more than free slots
   });
 
-  it('leaves the message on the queue when the handler says keep or throws', async () => {
-    const { sqs, deleted } = fakeSqs(3);
+  it('delays a retried message, and leaves one whose handler throws untouched', async () => {
+    const { sqs, deleted, delayed } = fakeSqs(3);
     const seen: string[] = [];
     await runUntil(
       sqs,
       async (m) => {
         seen.push(m.MessageId ?? '');
         if (m.MessageId === 'm1') throw new Error('boom');
-        return m.MessageId === 'm2' ? KEEP : DELETE;
+        return m.MessageId === 'm2' ? retryIn(120) : DELETE;
       },
       () => seen.length === 3,
     );
     await sleep(5);
     expect(deleted).toEqual(['r0']);
+    expect(delayed).toEqual([['r2', 120]]);
   });
 
   it('passes ApproximateReceiveCount to the handler', async () => {

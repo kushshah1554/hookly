@@ -40,3 +40,6 @@ export const deliveryMessageSchema = z.object({ deliveryId: z.uuid() });
 export type DeliveryMessage = z.infer<typeof deliveryMessageSchema>;
 
 export type PublishEventInput = z.infer<typeof publishEventSchema>;
+
+/** Delivery attempts before giving up. Also the queue's redrive maxReceiveCount, so SQS dead-letters after the last one. */
+export const MAX_DELIVERY_ATTEMPTS = 8;

@@ -5,7 +5,7 @@ import { createPrisma } from '@hookly/db';
 import { createDelivery, truncateAll } from '../../../test/fixtures.js';
 import { testDatabaseUrl } from '../../../test/load-env.js';
 import { createHandler, type Deliver } from './handler.js';
-import { DELETE, KEEP } from './poller.js';
+import { DELETE, retryIn } from './poller.js';
 
 const db = createPrisma(testDatabaseUrl());
 afterAll(() => db.$disconnect());
@@ -17,10 +17,10 @@ const forDelivery = (deliveryId: string) => message(JSON.stringify({ deliveryId 
 describe('worker message handler', () => {
   it('loads the delivery with its event and endpoint and passes it to deliver', async () => {
     const delivery = await createDelivery(db);
-    const deliver = vi.fn<Deliver>(async () => KEEP);
+    const deliver = vi.fn<Deliver>(async () => retryIn(30));
     const outcome = await createHandler({ db, deliver })(forDelivery(delivery.id), 3);
 
-    expect(outcome).toBe(KEEP);
+    expect(outcome).toEqual(retryIn(30));
     expect(deliver).toHaveBeenCalledOnce();
     const [loaded, attempt] = deliver.mock.calls[0]!;
     expect(attempt).toBe(3);

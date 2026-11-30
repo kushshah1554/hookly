@@ -1,14 +1,15 @@
 import {
+  ChangeMessageVisibilityCommand,
   DeleteMessageCommand,
   ReceiveMessageCommand,
   type Message,
   type SQSClient,
 } from '@aws-sdk/client-sqs';
 
-/** What to do with a message after handling it. Day 11 adds a retry-with-delay outcome. */
-export type Outcome = { action: 'delete' } | { action: 'keep' };
+/** What to do with a message after handling it: delete it, or make it reappear after a delay. */
+export type Outcome = { action: 'delete' } | { action: 'retry'; delaySeconds: number };
 export const DELETE: Outcome = { action: 'delete' };
-export const KEEP: Outcome = { action: 'keep' };
+export const retryIn = (delaySeconds: number): Outcome => ({ action: 'retry', delaySeconds });
 
 /** `receiveCount` is SQS's ApproximateReceiveCount: 1 on the first attempt. */
 export type Handler = (message: Message, receiveCount: number) => Promise<Outcome>;
@@ -44,6 +45,15 @@ export async function runPoller({
       if (outcome.action === 'delete') {
         await sqs.send(
           new DeleteMessageCommand({ QueueUrl: queueUrl, ReceiptHandle: message.ReceiptHandle }),
+        );
+      } else {
+        // Backoff via visibility: the message stays on the queue, hidden until the next attempt is due.
+        await sqs.send(
+          new ChangeMessageVisibilityCommand({
+            QueueUrl: queueUrl,
+            ReceiptHandle: message.ReceiptHandle,
+            VisibilityTimeout: outcome.delaySeconds,
+          }),
         );
       }
     } catch (err) {
