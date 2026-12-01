@@ -12,11 +12,15 @@ export class HttpError extends Error {
   }
 }
 
-export function parse<T extends z.ZodType>(schema: T, input: unknown): z.output<T> {
+export function parse<T extends z.ZodType>(
+  schema: T,
+  input: unknown,
+  what = 'request body',
+): z.output<T> {
   const result = schema.safeParse(input);
   if (!result.success) {
     const issues = result.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message }));
-    throw new HttpError(400, 'invalid_request', 'request body is invalid', issues);
+    throw new HttpError(400, 'invalid_request', `${what} is invalid`, issues);
   }
   return result.data;
 }

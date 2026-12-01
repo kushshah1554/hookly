@@ -229,3 +229,158 @@ describe('sweeper', () => {
     expect(await drainQueue()).toEqual([stuck.id]);
   });
 });
+
+describe('dashboard reads', () => {
+  type Page = {
+    data: { id: string; type: string; deliveries: { status: string }[] }[];
+    nextCursor: string | null;
+  };
+  const list = async (key: string, query = '') =>
+    (await (await call(key, 'GET', `/events${query}`)).json()) as Page;
+
+  async function appWithEndpoints(count: number) {
+    const { app, key } = await createTestApp();
+    for (let i = 0; i < count; i++) {
+      await call(key, 'POST', '/endpoints', {
+        url: `https://1.1.1.1/${i}`,
+        eventTypes: ['order.created'],
+      });
+    }
+    return { app, key };
+  }
+
+  it('pages through events newest first with a cursor, scoped to the app', async () => {
+    const { key } = await appWithEndpoints(1);
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      ids.push(((await (await publish(key, `p-${i}`)).json()) as { id: string }).id);
+    }
+    const other = await createTestApp('Other');
+    await publish(other.key, 'other-1');
+
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const page: Page = await list(key, `?limit=2${cursor ? `&cursor=${cursor}` : ''}`);
+      seen.push(...page.data.map((e) => e.id));
+      cursor = page.nextCursor;
+      pages++;
+    } while (cursor);
+
+    expect(pages).toBe(3);
+    expect(seen).toEqual(ids.toReversed());
+  });
+
+  it('filters by event type and by delivery status', async () => {
+    const { key } = await appWithEndpoints(1);
+    await publish(key, 'a');
+    const { id: failedId } = (await (await publish(key, 'b')).json()) as { id: string };
+    await call(
+      key,
+      'POST',
+      '/events',
+      { type: 'user.created', payload: {} },
+      { 'idempotency-key': 'c' },
+    );
+    await db.delivery.updateMany({ where: { eventId: failedId }, data: { status: 'failed' } });
+
+    const failed = await list(key, '?status=failed');
+    expect(failed.data.map((e) => e.id)).toEqual([failedId]);
+    expect(failed.data[0]!.deliveries[0]!.status).toBe('failed');
+    expect((await list(key, '?type=user.created')).data.map((e) => e.type)).toEqual([
+      'user.created',
+    ]);
+  });
+
+  it('rejects a bad cursor or query', async () => {
+    const { key } = await createTestApp();
+    expect((await call(key, 'GET', '/events?cursor=garbage')).status).toBe(400);
+    expect((await call(key, 'GET', '/events?limit=1000')).status).toBe(400);
+    expect((await call(key, 'GET', '/events?status=lost')).status).toBe(400);
+  });
+
+  it('returns one event with its deliveries and every attempt, only to its app', async () => {
+    const { key } = await appWithEndpoints(1);
+    const { id } = (await (await publish(key, 'd-1')).json()) as { id: string };
+    const delivery = await db.delivery.findFirstOrThrow({ where: { eventId: id } });
+    for (const [attemptNo, statusCode] of [
+      [1, 500],
+      [2, 200],
+    ] as const) {
+      await db.deliveryAttempt.create({
+        data: { deliveryId: delivery.id, attemptNo, statusCode, durationMs: 10 },
+      });
+    }
+
+    const res = await call(key, 'GET', `/events/${id}`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      payload: unknown;
+      appId?: string;
+      deliveries: {
+        endpoint: { url: string };
+        attempts: { attemptNo: number; statusCode: number }[];
+      }[];
+    };
+    expect(body.payload).toEqual({ orderId: 1 });
+    expect(body.appId).toBeUndefined();
+    expect(body.deliveries[0]!.endpoint.url).toBe('https://1.1.1.1/0');
+    expect(body.deliveries[0]!.attempts.map((a) => [a.attemptNo, a.statusCode])).toEqual([
+      [1, 500],
+      [2, 200],
+    ]);
+
+    const other = await createTestApp('Other');
+    expect((await call(other.key, 'GET', `/events/${id}`)).status).toBe(404);
+    expect((await call(key, 'GET', '/events/not-a-uuid')).status).toBe(404);
+  });
+
+  it('computes success rate, failures, average attempts and p95 latency over 24 hours', async () => {
+    const { key } = await appWithEndpoints(3);
+    const empty = await (await call(key, 'GET', '/stats')).json();
+    expect(empty).toMatchObject({ deliveries: 0, successRate: null, p95LatencyMs: null });
+
+    const { id } = (await (await publish(key, 's-1')).json()) as { id: string };
+    const [a, b, c] = await db.delivery.findMany({ where: { eventId: id } });
+    const at = (ms: number) => new Date(a!.createdAt.getTime() + ms);
+    await db.delivery.update({
+      where: { id: a!.id },
+      data: { status: 'succeeded', attemptCount: 1, deliveredAt: at(1000) },
+    });
+    await db.delivery.update({
+      where: { id: b!.id },
+      data: {
+        status: 'succeeded',
+        attemptCount: 3,
+        createdAt: a!.createdAt,
+        deliveredAt: at(2000),
+      },
+    });
+    await db.delivery.update({ where: { id: c!.id }, data: { status: 'failed', attemptCount: 8 } });
+    // Older than the window: ignored.
+    const old = await publish(key, 's-old');
+    const { id: oldId } = (await old.json()) as { id: string };
+    await db.delivery.updateMany({
+      where: { eventId: oldId },
+      data: { status: 'failed', createdAt: new Date(Date.now() - 25 * 3600_000) },
+    });
+
+    expect(await (await call(key, 'GET', '/stats')).json()).toEqual({
+      windowHours: 24,
+      deliveries: 3,
+      succeeded: 2,
+      failed: 1,
+      successRate: 2 / 3,
+      avgAttempts: 4,
+      p95LatencyMs: 1950, // interpolated between 1000 and 2000
+    });
+  });
+
+  it('answers health checks without an API key', async () => {
+    expect((await fetch(`${base}/healthz`)).status).toBe(200);
+    const ready = await fetch(`${base}/readyz`);
+    expect(ready.status).toBe(200);
+    expect(await ready.json()).toEqual({ status: 'ready' });
+  });
+});

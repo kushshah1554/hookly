@@ -4,6 +4,7 @@ import { requireApiKey } from './auth.js';
 import { endpointsRouter } from './endpoints.js';
 import { eventsRouter, type EventsDeps } from './events.js';
 import { errorHandler } from './http.js';
+import { statsRouter } from './stats.js';
 
 export type AppDeps = EventsDeps & { urlPolicy: UrlPolicy };
 
@@ -11,6 +12,20 @@ export function createApp(deps: AppDeps) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json());
+
+  // Load balancer checks, before auth. Live: the process answers. Ready: it can reach the database.
+  app.get('/healthz', (_req, res) => {
+    res.json({ status: 'ok' });
+  });
+  app.get('/readyz', async (_req, res) => {
+    try {
+      await deps.db.$queryRaw`SELECT 1`;
+      res.json({ status: 'ready' });
+    } catch (err) {
+      console.error('readiness check failed', err);
+      res.status(503).json({ status: 'unavailable' });
+    }
+  });
 
   app.use(requireApiKey(deps.db));
 
@@ -20,6 +35,7 @@ export function createApp(deps: AppDeps) {
   });
   app.use('/endpoints', endpointsRouter(deps.db, deps.urlPolicy));
   app.use('/events', eventsRouter(deps));
+  app.use('/stats', statsRouter(deps.db));
 
   app.use(errorHandler);
   return app;

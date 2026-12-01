@@ -33,6 +33,14 @@ export const publishEventSchema = z.strictObject({
   payload: z.record(z.string(), z.json()),
 });
 
+/** Query string for GET /events. `status` matches events with at least one delivery in that status. */
+export const listEventsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  cursor: z.string().max(200).optional(),
+  type: eventType.optional(),
+  status: z.enum(['pending', 'queued', 'succeeded', 'failed']).optional(),
+});
+
 export const idempotencyKeySchema = z.string().trim().min(1).max(255);
 
 /** Body of every SQS delivery message; the worker loads everything else from PostgreSQL. */
