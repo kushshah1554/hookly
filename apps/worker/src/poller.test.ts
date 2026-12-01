@@ -22,12 +22,11 @@ function fakeSqs(count: number, attributes: Record<string, string> = {}) {
   const delayed: [string, number][] = [];
   const batchSizes: number[] = [];
   const sqs = {
-    send: async (command: unknown, opts?: { abortSignal?: AbortSignal }) => {
+    send: async (command: unknown) => {
       if (command instanceof ReceiveMessageCommand) {
         batchSizes.push(command.input.MaxNumberOfMessages ?? 1);
         if (queue.length === 0) {
           await sleep(5); // stands in for the 20s long poll
-          if (opts?.abortSignal?.aborted) throw new Error('aborted');
           return { Messages: [] };
         }
         return { Messages: queue.splice(0, command.input.MaxNumberOfMessages ?? 1) };
@@ -126,6 +125,28 @@ describe('runPoller', () => {
       },
       () => started,
     );
+    expect(deleted).toEqual(['r0']);
+  });
+
+  it('on abort, lets the current poll finish and processes what it returns', async () => {
+    const controller = new AbortController();
+    const deleted: string[] = [];
+    let polls = 0;
+    const sqs = {
+      send: async (command: unknown) => {
+        if (command instanceof ReceiveMessageCommand) {
+          polls++;
+          controller.abort(); // SIGTERM arrives mid-poll...
+          await sleep(5);
+          return { Messages: [{ MessageId: 'm0', ReceiptHandle: 'r0', Body: '{}' }] }; // ...which still returns a message
+        }
+        if (command instanceof DeleteMessageCommand)
+          deleted.push(command.input.ReceiptHandle ?? '');
+        return {};
+      },
+    } as unknown as Pick<SQSClient, 'send'>;
+    await runPoller({ sqs, queueUrl: 'q', handle: async () => DELETE, signal: controller.signal });
+    expect(polls).toBe(1);
     expect(deleted).toEqual(['r0']);
   });
 });

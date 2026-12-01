@@ -26,7 +26,8 @@ const SQS_MAX_BATCH = 10;
 
 /**
  * Long-polls SQS and runs `handle` on up to `concurrency` messages at once, receiving more
- * as soon as a slot frees up. Resolves after `signal` aborts and in-flight messages finish.
+ * as soon as a slot frees up. After `signal` aborts it stops receiving and resolves once the
+ * current poll and every in-flight message finish.
  * A handler error leaves the message on the queue; SQS redelivers it after the visibility timeout.
  */
 export async function runPoller({
@@ -75,7 +76,9 @@ export async function runPoller({
           WaitTimeSeconds: 20, // long polling: one cheap request per 20s when idle
           MessageSystemAttributeNames: ['ApproximateReceiveCount'],
         }),
-        { abortSignal: signal },
+        // No abortSignal on purpose: SQS may already have handed messages to a cancelled receive,
+        // hiding them for the visibility timeout and using up one of their attempts.
+        // Shutdown waits for the poll to return (up to 20s) and processes what it brings.
       );
       messages = result.Messages ?? [];
     } catch (err) {

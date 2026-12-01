@@ -50,6 +50,12 @@ export function createReceiver({
       res.status(401).json({ error: 'invalid signature' });
       return;
     }
+    // POST /status/410 always answers 410: lets one receiver play a dead or broken endpoint.
+    const forced = /^\/status\/([1-5]\d\d)$/.exec(req.path)?.[1];
+    if (forced) {
+      res.status(Number(forced)).json({ forced: true });
+      return;
+    }
     if (random() < slowRate) await new Promise((r) => setTimeout(r, random() * maxDelayMs));
     if (random() < failRate) {
       stats.injectedFailures++;

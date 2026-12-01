@@ -1,4 +1,5 @@
-# Build from the repo root: docker build -f apps/api/Dockerfile .
+# One image for the API, worker, and mock receiver; compose picks the app with working_dir + command.
+# Build from the repo root: docker build .
 FROM node:24-slim
 WORKDIR /app
 # Prisma's migration engine needs OpenSSL.
@@ -9,13 +10,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl \
 # Manifests first so the dependency layer is cached until they change.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json apps/api/
+COPY apps/worker/package.json apps/worker/
+COPY apps/mock-receiver/package.json apps/mock-receiver/
 COPY packages/shared/package.json packages/shared/
 COPY packages/db/package.json packages/db/prisma.config.ts packages/db/
 COPY packages/db/prisma packages/db/prisma
-RUN pnpm install --frozen-lockfile --filter @hookly/api...
+RUN pnpm install --frozen-lockfile \
+  --filter @hookly/api... --filter @hookly/worker... --filter @hookly/mock-receiver...
 
 COPY packages packages
 COPY apps/api apps/api
+COPY apps/worker apps/worker
+COPY apps/mock-receiver apps/mock-receiver
 
 USER node
 WORKDIR /app/apps/api

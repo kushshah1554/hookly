@@ -63,47 +63,51 @@ afterAll(async () => {
 });
 
 describe('retry chain', () => {
-  it(`makes ${MAX_DELIVERY_ATTEMPTS} attempts, marks the delivery failed, and dead-letters the message`, async () => {
-    const delivery = await createDelivery(db, { url: `${base}/hook` });
-    await sqs.send(
-      new SendMessageCommand({
-        QueueUrl: queueUrl,
-        MessageBody: JSON.stringify({ deliveryId: delivery.id }),
-      }),
-    );
-
-    const controller = new AbortController();
-    const handle = createHandler({
-      db,
-      deliver: createDeliver({
-        db,
-        urlPolicy: { allowHttp: true, allowPrivateHosts: ['localhost'] },
-        retryDelayScale: 0, // every backoff becomes 0s so the chain runs immediately
-      }),
-    });
-    const worker = runPoller({ sqs, queueUrl, handle, signal: controller.signal });
-
-    // Wait for the message to reach the DLQ.
-    let deadLetters: string[] = [];
-    for (let i = 0; i < 100 && deadLetters.length === 0; i++) {
-      const { Messages = [] } = await sqs.send(
-        new ReceiveMessageCommand({ QueueUrl: dlqUrl, WaitTimeSeconds: 0 }),
+  it(
+    `makes ${MAX_DELIVERY_ATTEMPTS} attempts, marks the delivery failed, and dead-letters the message`,
+    { timeout: 45_000 },
+    async () => {
+      const delivery = await createDelivery(db, { url: `${base}/hook` });
+      await sqs.send(
+        new SendMessageCommand({
+          QueueUrl: queueUrl,
+          MessageBody: JSON.stringify({ deliveryId: delivery.id }),
+        }),
       );
-      deadLetters = Messages.map((m) => m.Body ?? '');
-      if (deadLetters.length === 0) await new Promise((r) => setTimeout(r, 200));
-    }
-    controller.abort();
-    await worker;
 
-    expect(deadLetters).toEqual([JSON.stringify({ deliveryId: delivery.id })]);
-    expect(requests).toBe(MAX_DELIVERY_ATTEMPTS);
-    const after = await db.delivery.findUniqueOrThrow({
-      where: { id: delivery.id },
-      include: { attempts: { orderBy: { attemptNo: 'asc' } } },
-    });
-    expect(after.status).toBe('failed');
-    expect(after.attemptCount).toBe(MAX_DELIVERY_ATTEMPTS);
-    expect(after.attempts.map((a) => a.attemptNo)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
-    expect(after.attempts.every((a) => a.statusCode === 500)).toBe(true);
-  });
+      const controller = new AbortController();
+      const handle = createHandler({
+        db,
+        deliver: createDeliver({
+          db,
+          urlPolicy: { allowHttp: true, allowPrivateHosts: ['localhost'] },
+          retryDelayScale: 0, // every backoff becomes 0s so the chain runs immediately
+        }),
+      });
+      const worker = runPoller({ sqs, queueUrl, handle, signal: controller.signal });
+
+      // Wait for the message to reach the DLQ.
+      let deadLetters: string[] = [];
+      for (let i = 0; i < 100 && deadLetters.length === 0; i++) {
+        const { Messages = [] } = await sqs.send(
+          new ReceiveMessageCommand({ QueueUrl: dlqUrl, WaitTimeSeconds: 0 }),
+        );
+        deadLetters = Messages.map((m) => m.Body ?? '');
+        if (deadLetters.length === 0) await new Promise((r) => setTimeout(r, 200));
+      }
+      controller.abort();
+      await worker;
+
+      expect(deadLetters).toEqual([JSON.stringify({ deliveryId: delivery.id })]);
+      expect(requests).toBe(MAX_DELIVERY_ATTEMPTS);
+      const after = await db.delivery.findUniqueOrThrow({
+        where: { id: delivery.id },
+        include: { attempts: { orderBy: { attemptNo: 'asc' } } },
+      });
+      expect(after.status).toBe('failed');
+      expect(after.attemptCount).toBe(MAX_DELIVERY_ATTEMPTS);
+      expect(after.attempts.map((a) => a.attemptNo)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+      expect(after.attempts.every((a) => a.statusCode === 500)).toBe(true);
+    },
+  );
 });

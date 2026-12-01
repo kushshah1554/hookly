@@ -1,4 +1,5 @@
-# `docker compose up` starts Floci, creates the queues and bucket, migrates the database, and runs the API.
+# `docker compose up` starts Floci, creates the queues and bucket, migrates the database, and runs the API and worker.
+# Mock receiver: set WEBHOOK_SECRETS in .env, then `docker compose --profile mock up -d`; endpoint URL http://mock-receiver:4000/hooks
 # PostgreSQL: set COMPOSE_DATABASE_URL in .env to use your own server, or add `--profile db` to start one here.
 
 x-app-env: &app-env
@@ -13,7 +14,7 @@ x-app-env: &app-env
   S3_PAYLOAD_BUCKET: hookly-payloads
 
 x-app: &app
-  image: hookly-api
+  image: hookly
   environment: *app-env
   extra_hosts:
     - 'host.docker.internal:host-gateway' # reach a Postgres running on the host
@@ -32,9 +33,7 @@ services:
 
   init-aws:
     <<: *app
-    build:
-      context: .
-      dockerfile: apps/api/Dockerfile
+    build: .
     command: ['node_modules/.bin/tsx', 'scripts/init-aws.ts']
     depends_on:
       floci:
@@ -59,6 +58,32 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+
+  worker:
+    <<: *app
+    restart: unless-stopped
+    working_dir: /app/apps/worker
+    environment:
+      <<: *app-env
+      WORKER_CONCURRENCY: 10
+      RETRY_DELAY_SCALE: ${RETRY_DELAY_SCALE:-1}
+    # SIGTERM waits for the current 20s long poll plus in-flight deliveries (10s timeout); Docker's default is 10s.
+    stop_grace_period: 40s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  mock-receiver:
+    <<: *app
+    profiles: [mock]
+    working_dir: /app/apps/mock-receiver
+    ports:
+      - '4000:4000'
+    environment:
+      WEBHOOK_SECRETS: ${WEBHOOK_SECRETS:-}
+      FAIL_RATE: ${FAIL_RATE:-0}
+      SLOW_RATE: ${SLOW_RATE:-0}
+      MAX_DELAY_MS: ${MAX_DELAY_MS:-5000}
 
   postgres:
     image: postgres:16

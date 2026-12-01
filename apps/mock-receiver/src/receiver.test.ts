@@ -17,9 +17,9 @@ function start(overrides: Partial<ReceiverConfig> = {}) {
   });
   server = receiver.app.listen(0);
   const base = `http://localhost:${(server.address() as AddressInfo).port}`;
-  const send = (eventId: string, secret = 'whsec_a') => {
+  const send = (eventId: string, secret = 'whsec_a', path = '/hooks') => {
     const rawBody = JSON.stringify({ id: eventId });
-    return fetch(`${base}/hooks`, {
+    return fetch(`${base}${path}`, {
       method: 'POST',
       headers: webhookHeaders({ secret, rawBody, eventId, eventType: 'test' }),
       body: rawBody,
@@ -42,6 +42,13 @@ describe('mock receiver', () => {
       accepted: 3,
       duplicate: 1,
     });
+  });
+
+  it('answers POST /status/<code> with that code', async () => {
+    const { send, stats } = start({ failRate: 1 });
+    expect((await send('e1', 'whsec_a', '/status/410')).status).toBe(410);
+    expect((await send('e1', 'whsec_wrong', '/status/410')).status).toBe(401);
+    expect(await stats()).toMatchObject({ received: 2, invalidSignature: 1, injectedFailures: 0 });
   });
 
   it('rejects a bad signature with 401', async () => {
