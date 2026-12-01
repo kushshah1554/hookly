@@ -23,5 +23,7 @@
     "packages/db/prisma",
     "packages/db/*.config.ts",
     "*.config.ts"
-  ]
+  ],
+  // The dashboard is a browser app with its own config (DOM, JSX, bundler resolution).
+  "exclude": ["apps/dashboard"]
 }

@@ -1,0 +1,259 @@
+import { useState, type FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router';
+import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { StatusBadge } from '@/components/StatusBadge';
+import { api, type Endpoint } from '@/lib/api';
+
+type FormValues = { url: string; eventTypes: string[] };
+
+/** Create/edit form in a dialog. `endpoint` set = editing. */
+function EndpointDialog({
+  open,
+  onOpenChange,
+  endpoint,
+  onSubmit,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  endpoint?: Endpoint;
+  onSubmit: (values: FormValues) => Promise<unknown>;
+}) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    const eventTypes = String(form.get('eventTypes'))
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+    setBusy(true);
+    setError(null);
+    try {
+      await onSubmit({ url: String(form.get('url')).trim(), eventTypes });
+      onOpenChange(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => (setError(null), onOpenChange(o))}>
+      <DialogContent>
+        <form onSubmit={submit} className="space-y-4">
+          <DialogHeader>
+            <DialogTitle>{endpoint ? 'Edit endpoint' : 'Add endpoint'}</DialogTitle>
+            <DialogDescription>
+              Hookly POSTs signed events of these types to the URL.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="url">URL</Label>
+            <Input
+              id="url"
+              name="url"
+              type="url"
+              required
+              defaultValue={endpoint?.url}
+              placeholder="https://example.com/webhooks"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="eventTypes">Event types</Label>
+            <Input
+              id="eventTypes"
+              name="eventTypes"
+              required
+              defaultValue={endpoint?.eventTypes.join(', ')}
+              placeholder="order.created, order.paid"
+              aria-describedby="eventTypes-hint"
+            />
+            <p id="eventTypes-hint" className="text-xs text-muted-foreground">
+              Comma-separated.
+            </p>
+          </div>
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+          <DialogFooter>
+            <Button type="submit" disabled={busy}>
+              {busy ? 'Saving…' : 'Save'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function SecretDialog({ secret, onClose }: { secret: string | null; onClose: () => void }) {
+  return (
+    <Dialog open={secret !== null} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Signing secret</DialogTitle>
+          <DialogDescription>
+            Copy it now: the dashboard won't show it again. Your receiver uses it to verify the
+            Hookly-Signature header.
+          </DialogDescription>
+        </DialogHeader>
+        <code className="block break-all rounded-md bg-muted p-3 text-sm">{secret}</code>
+        <DialogFooter>
+          <Button
+            variant="outline"
+            onClick={() =>
+              void navigator.clipboard.writeText(secret ?? '').then(() => toast.success('Copied'))
+            }
+          >
+            Copy
+          </Button>
+          <Button onClick={onClose}>Done</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function Endpoints() {
+  const queryClient = useQueryClient();
+  const { data, error } = useQuery({
+    queryKey: ['endpoints'],
+    queryFn: () => api<{ data: Endpoint[] }>('/endpoints'),
+  });
+  const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<Endpoint | undefined>();
+  const [secret, setSecret] = useState<string | null>(null);
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['endpoints'] });
+
+  const update = useMutation({
+    mutationFn: ({
+      id,
+      ...body
+    }: { id: string } & Partial<FormValues & { status: Endpoint['status'] }>) =>
+      api<Endpoint>(`/endpoints/${id}`, { method: 'PATCH', body }),
+    onSuccess: refresh,
+    onError: (err) => toast.error(err.message),
+  });
+  const sendTest = useMutation({
+    mutationFn: (id: string) => api<{ id: string }>(`/endpoints/${id}/test`, { method: 'POST' }),
+    onSuccess: ({ id }) =>
+      toast.success('Test event sent', {
+        description: <Link to={`/events/${id}`}>View delivery</Link>,
+      }),
+    onError: (err) => toast.error(err.message),
+  });
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-semibold">Endpoints</h1>
+        <Button onClick={() => setCreating(true)}>Add endpoint</Button>
+      </div>
+      {error && <p className="text-destructive">Could not load endpoints: {error.message}</p>}
+      <div className="rounded-lg border bg-background">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>URL</TableHead>
+              <TableHead>Event types</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead className="text-right">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {data?.data.map((ep) => (
+              <TableRow key={ep.id}>
+                <TableCell className="max-w-xs truncate font-mono text-xs">{ep.url}</TableCell>
+                <TableCell className="font-mono text-xs">{ep.eventTypes.join(', ')}</TableCell>
+                <TableCell>
+                  <StatusBadge status={ep.status} />
+                </TableCell>
+                <TableCell className="space-x-2 text-right whitespace-nowrap">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={ep.status === 'disabled' || sendTest.isPending}
+                    onClick={() => sendTest.mutate(ep.id)}
+                  >
+                    Send test event
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => setEditing(ep)}>
+                    Edit
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={ep.status === 'active' ? 'destructive' : 'outline'}
+                    disabled={update.isPending}
+                    onClick={() =>
+                      update.mutate({
+                        id: ep.id,
+                        status: ep.status === 'active' ? 'disabled' : 'active',
+                      })
+                    }
+                  >
+                    {ep.status === 'active' ? 'Disable' : 'Enable'}
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
+            {data?.data.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={4} className="py-8 text-center text-muted-foreground">
+                  No endpoints yet.
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </div>
+
+      <EndpointDialog
+        open={creating}
+        onOpenChange={setCreating}
+        onSubmit={async (values) => {
+          const created = await api<Endpoint & { secret: string }>('/endpoints', {
+            method: 'POST',
+            body: values,
+          });
+          await refresh();
+          setSecret(created.secret);
+        }}
+      />
+      {editing && (
+        <EndpointDialog
+          key={editing.id}
+          open
+          onOpenChange={(o) => !o && setEditing(undefined)}
+          endpoint={editing}
+          onSubmit={(values) => update.mutateAsync({ id: editing.id, ...values })}
+        />
+      )}
+      <SecretDialog secret={secret} onClose={() => setSecret(null)} />
+    </div>
+  );
+}

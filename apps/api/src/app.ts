@@ -33,7 +33,7 @@ export function createApp(deps: AppDeps) {
     const { id, name } = res.locals.app;
     res.json({ id, name });
   });
-  app.use('/endpoints', endpointsRouter(deps.db, deps.urlPolicy));
+  app.use('/endpoints', endpointsRouter(deps, deps.urlPolicy));
   app.use('/events', eventsRouter(deps));
   app.use('/stats', statsRouter(deps.db));
 

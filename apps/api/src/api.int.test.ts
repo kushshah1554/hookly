@@ -366,7 +366,13 @@ describe('dashboard reads', () => {
       data: { status: 'failed', createdAt: new Date(Date.now() - 25 * 3600_000) },
     });
 
-    expect(await (await call(key, 'GET', '/stats')).json()).toEqual({
+    const stats = (await (await call(key, 'GET', '/stats')).json()) as {
+      hourly: { total: number; succeeded: number; failed: number }[];
+    };
+    expect(stats.hourly).toHaveLength(24);
+    expect(stats.hourly.at(-1)).toMatchObject({ total: 3, succeeded: 2, failed: 1 });
+    expect(stats.hourly.reduce((sum, h) => sum + h.total, 0)).toBe(3);
+    expect(stats).toMatchObject({
       windowHours: 24,
       deliveries: 3,
       succeeded: 2,
@@ -375,6 +381,24 @@ describe('dashboard reads', () => {
       avgAttempts: 4,
       p95LatencyMs: 1950, // interpolated between 1000 and 2000
     });
+  });
+
+  it('sends a test event to one endpoint only', async () => {
+    const { key } = await appWithEndpoints(2);
+    const [target, other] = (
+      (await (await call(key, 'GET', '/endpoints')).json()) as { data: { id: string }[] }
+    ).data;
+    const res = await call(key, 'POST', `/endpoints/${target!.id}/test`);
+    expect(res.status).toBe(202);
+    const { id } = (await res.json()) as { id: string };
+
+    const deliveries = await db.delivery.findMany({ where: { eventId: id } });
+    expect(deliveries.map((d) => [d.endpointId, d.status])).toEqual([[target!.id, 'queued']]);
+    expect(await drainQueue()).toEqual([deliveries[0]!.id]);
+    expect((await db.event.findUniqueOrThrow({ where: { id } })).type).toBe('hookly.test');
+
+    await call(key, 'PATCH', `/endpoints/${other!.id}`, { status: 'disabled' });
+    expect((await call(key, 'POST', `/endpoints/${other!.id}/test`)).status).toBe(409);
   });
 
   it('answers health checks without an API key', async () => {

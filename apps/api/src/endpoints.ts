@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import type { Endpoint, PrismaClient } from '@hookly/db';
+import type { Endpoint } from '@hookly/db';
 import {
   checkWebhookUrl,
   createEndpointSchema,
@@ -9,13 +10,15 @@ import {
   type UrlPolicy,
 } from '@hookly/shared';
 import { HttpError, parse } from './http.js';
+import { enqueueDeliveries, type QueueDeps } from './queue.js';
 
 const idParam = z.uuid();
 
 // The secret is returned only when the caller needs it: on create and on a single GET.
 const toPublic = ({ secret: _secret, appId: _appId, ...rest }: Endpoint) => rest;
 
-export function endpointsRouter(db: PrismaClient, urlPolicy: UrlPolicy) {
+export function endpointsRouter(deps: QueueDeps, urlPolicy: UrlPolicy) {
+  const { db } = deps;
   const router = Router();
 
   async function validUrl(raw: string): Promise<string> {
@@ -69,6 +72,37 @@ export function endpointsRouter(db: PrismaClient, urlPolicy: UrlPolicy) {
       },
     });
     res.json(toPublic(endpoint));
+  });
+
+  // Sends a `hookly.test` event to this one endpoint only, whatever event types it subscribes to.
+  router.post('/:id/test', async (req, res) => {
+    const endpoint = await findOwned(res.locals.app.id, req.params.id);
+    if (endpoint.status === 'disabled') {
+      throw new HttpError(
+        409,
+        'endpoint_disabled',
+        'enable the endpoint before sending a test event',
+      );
+    }
+    const { event, delivery } = await db.$transaction(async (tx) => {
+      const event = await tx.event.create({
+        data: {
+          appId: endpoint.appId,
+          type: 'hookly.test',
+          payload: { message: 'Test event from Hookly' },
+          idempotencyKey: `test_${randomUUID()}`,
+        },
+      });
+      const delivery = await tx.delivery.create({
+        data: { eventId: event.id, endpointId: endpoint.id },
+      });
+      return { event, delivery };
+    });
+    // Committed: if the send fails the delivery stays pending and the sweeper sends it.
+    await enqueueDeliveries(deps, [delivery.id]).catch((err: unknown) =>
+      console.error('enqueue failed', err),
+    );
+    res.status(202).json({ id: event.id });
   });
 
   router.delete('/:id', async (req, res) => {
