@@ -42,7 +42,7 @@ Unlike API keys, `whsec_…` secrets can't be hashed: the worker needs the raw v
 
 ### SSRF protection: resolve the host and block private ranges
 
-Without a check, a customer could register `http://169.254.169.254/` (the AWS metadata service) or `http://10.0.0.5/`, and Hookly would make requests into its own network for them. Endpoint URLs are resolved with DNS, and every resulting address is checked against private, loopback, link-local, CGNAT, multicast, and reserved ranges (IPv4 and IPv6, including IPv4-mapped IPv6). Checking the hostname text isn't enough, because `0x7f000001` and `evil.example.com → 127.0.0.1` both reach localhost. HTTPS is required in production. Known gap: the check runs when the URL is saved, so a domain can later be re-pointed at an internal address (DNS rebinding); the worker must check again right before sending.
+Without a check, a customer could register `http://169.254.169.254/` (the AWS metadata service) or `http://10.0.0.5/`, and Hookly would make requests into its own network for them. Endpoint URLs are resolved with DNS, and every resulting address is checked against private, loopback, link-local, CGNAT, multicast, and reserved ranges (IPv4 and IPv6, including IPv4-mapped IPv6). Checking the hostname text isn't enough, because `0x7f000001` and `evil.example.com → 127.0.0.1` both reach localhost. HTTPS is required in production. The check runs twice: when the URL is saved, and again in the worker right before every send, because a domain can be re-pointed at an internal address after it was saved (DNS rebinding). Remaining gap: `fetch` resolves DNS once more after the worker's check, so a rebind within those milliseconds still slips through; closing it means connecting to the already-checked IP, which is a custom HTTP agent I haven't needed yet.
 
 ### Database constraints that encode the rules
 
@@ -60,6 +60,36 @@ Weeks 1–3 run against Floci, a free open-source AWS emulator, so development c
 
 The bugs that matter here (unique-constraint races, transactions, what SQS actually receives) live at the boundaries, and mocks would hide exactly those. Integration tests run against a separate `hookly_test` database, migrated automatically, and each run gets its own throwaway SQS queue. Setup refuses to run if the test database URL equals the dev one, because the tests truncate every table. Fast unit tests (`pnpm test`) need no Docker; integration tests are `pnpm test:integration`.
 
-### One image, three jobs in docker compose
+### One image, several jobs in docker compose
 
-`docker compose up` runs the same API image three ways: `init-aws` creates the queues and bucket, `migrate` applies Prisma migrations, and only when both finish does `api` start. Migrations run as a separate one-off job, not on API startup, because several API instances starting at once would race to migrate the same database; Week 4 does the same thing as a one-off ECS task. The API handles `SIGTERM` (which Docker and ECS send on stop) by finishing in-flight requests and closing the database pool before exiting. One Floci-specific catch: its queue URLs say `localhost`, which inside a container is the container itself, so the SQS client is told to always use the configured endpoint (`useQueueUrlAsEndpoint: false`) while running locally.
+`docker compose up` runs the same image (built from the root `Dockerfile`) several ways: `init-aws` creates the queues and bucket, `migrate` applies Prisma migrations, and only when both finish do `api` and `worker` start; `mock-receiver` joins with `--profile mock`. One image means one build and one set of dependencies to keep patched; the cost is that each container carries code it never runs. Migrations run as a separate one-off job, not on API startup, because several API instances starting at once would race to migrate the same database; Week 4 does the same thing as a one-off ECS task. One Floci-specific catch: its queue URLs say `localhost`, which inside a container is the container itself, so the SQS client is told to always use the configured endpoint (`useQueueUrlAsEndpoint: false`) while running locally.
+
+## Week 2: Delivery engine
+
+### Signatures: HMAC-SHA256 over timestamp and raw body
+
+Every webhook carries `Hookly-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<body>")>`, the same shape Stripe uses. The timestamp is inside the signed string, so it can't be swapped, and receivers reject anything more than 5 minutes old, which turns a captured request into something that can't be replayed later. The signature covers the raw body bytes, not re-serialised JSON, because two JSON encoders can produce different bytes for the same object. `verify` accepts several `v1=` values so a secret can be rotated without downtime, compares with `timingSafeEqual`, and checks every candidate without exiting early. The receiver deduplicates on the `Hookly-Event-Id` header, since at-least-once delivery means it will occasionally see the same event twice.
+
+### The worker: long polling with a concurrency limit
+
+The worker long-polls SQS (20-second waits, up to 10 messages) and runs at most `WORKER_CONCURRENCY` deliveries at once, asking for more as soon as a slot frees up instead of waiting for the whole batch. Long polling costs one request per 20 seconds when idle instead of a constant stream of empty polls. A slow receiver occupies one slot, not the whole worker. If the handler crashes, the message is simply left alone and SQS redelivers it after the visibility timeout; nothing is ever deleted until its outcome is recorded.
+
+### Every attempt is recorded, in the same transaction as the status change
+
+Each send writes a `delivery_attempts` row (status code, error, duration) and updates the delivery's status and attempt count in one transaction, so the history can never disagree with the status. Duplicate messages for a delivery that is already `succeeded` or `failed` are deleted without sending. Requests time out after 10 seconds, use `redirect: 'manual'` (following a redirect would skip the SSRF check on the new URL), and never read the response body, so a receiver can't make the worker download something huge. A `410 Gone` means the receiver wants no more webhooks, so the endpoint is disabled and later deliveries to it are marked `failed` without sending.
+
+### Retries use the visibility timeout, not a scheduler
+
+A failed attempt doesn't delete the message: the worker calls `ChangeMessageVisibility` with the next delay (0, 30s, 2m, 10m, 30m, 1h, 3h, 6h), and the message reappears in the queue when the next attempt is due. That needs no cron job, no "retry at" column to poll, and no extra queue; SQS keeps the state. Each delay gets ±20% random jitter, so a thousand deliveries that failed together during an outage don't all retry in the same second and knock the receiver over again (the thundering herd). The attempt number comes from SQS's `ApproximateReceiveCount`. That can overcount (a crash mid-delivery still counts as a receive), so a delivery may occasionally get fewer than 8 real attempts, but never more. SQS caps visibility at 12 hours, which is fine for this schedule but means a longer schedule would need delayed re-sends instead.
+
+### Exhausted deliveries go to a dead-letter queue
+
+The queue has a redrive policy with `maxReceiveCount` 8, taken from the same `MAX_DELIVERY_ATTEMPTS` constant the worker uses, so the two limits can't drift apart. After the 8th failure the worker marks the delivery `failed` and makes the message visible again at once; SQS sees it has been received too often and moves it to the DLQ. The DLQ keeps messages for 14 days, the SQS maximum, so there is time to fix the receiver and replay them. A message that crashes the worker every time (a poison message) also ends up there, instead of being retried forever.
+
+### Graceful shutdown waits out the current long poll
+
+On `SIGTERM` the worker stops asking for new messages, finishes every in-flight delivery, and exits, so a deploy never leaves a webhook half-sent or a result unrecorded. It deliberately does _not_ cancel the long poll that is already open: SQS may have handed messages to that request just before it was cancelled, and those would vanish for the visibility timeout and lose one of their 8 attempts, on every deploy. Instead it waits for the poll to return and delivers whatever it brought. The cost is a slower shutdown, up to about 30 seconds (20s poll plus a 10s request), so the worker's stop grace period is 40 seconds (Docker's default of 10 would kill it mid-delivery), and ECS needs the same in Week 4.
+
+### A mock receiver and end-to-end tests
+
+`apps/mock-receiver` is a small Express app that verifies every signature, fails a configurable share of requests (`FAIL_RATE`), answers slowly (`SLOW_RATE`, `MAX_DELAY_MS`), returns any status on `/status/<code>`, and reports totals on `GET /stats`. It only counts an event as a duplicate if it was already _accepted_, because a retry after a 500 is expected. The end-to-end tests run the real API, worker, and receiver against PostgreSQL and Floci: 100 events through a 30% failure rate all succeed, an always-failing endpoint ends up in the DLQ, a 410 disables the endpoint, stopping the worker mid-request loses nothing, and no request ever has an invalid signature. The 100-event test can fail by chance (about 1 run in 150, when some delivery fails all 8 times); I accepted that instead of seeding the randomness, because it keeps the test honest about real retries.
