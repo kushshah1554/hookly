@@ -1,3 +1,4 @@
+import { logger } from '@hookly/shared';
 import { enqueueDeliveries, type QueueDeps } from './queue.js';
 
 export const SWEEP_INTERVAL_MS = 30_000;
@@ -29,9 +30,9 @@ export function startSweeper(deps: QueueDeps, intervalMs = SWEEP_INTERVAL_MS): (
   const tick = async () => {
     try {
       const n = await sweepOnce(deps);
-      if (n > 0) console.log(`sweeper re-enqueued ${n} deliveries`);
+      if (n > 0) logger.info({ count: n }, 'sweeper re-enqueued stuck deliveries');
     } catch (err) {
-      console.error('sweeper failed', err);
+      logger.error({ err }, 'sweeper failed');
     }
     timer = setTimeout(tick, intervalMs).unref();
   };

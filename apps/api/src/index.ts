@@ -1,7 +1,7 @@
 import { S3Client } from '@aws-sdk/client-s3';
 import { SQSClient } from '@aws-sdk/client-sqs';
 import { createPrisma } from '@hookly/db';
-import { urlPolicyFromEnv } from '@hookly/shared';
+import { logger, urlPolicyFromEnv } from '@hookly/shared';
 import { createApp } from './app.js';
 import { startSweeper } from './sweeper.js';
 
@@ -25,13 +25,13 @@ const deps = {
   urlPolicy: urlPolicyFromEnv(),
 };
 
-const server = createApp(deps).listen(port, () => console.log(`API listening on :${port}`));
+const server = createApp(deps).listen(port, () => logger.info({ port }, 'API listening'));
 const stopSweeper = startSweeper(deps);
 
 // Docker/ECS send SIGTERM on stop: finish in-flight requests, then close the DB pool.
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {
-    console.log(`${signal} received, shutting down`);
+    logger.info({ signal }, 'shutting down');
     stopSweeper();
     server.close(() => void deps.db.$disconnect().finally(() => process.exit(0)));
     setTimeout(() => process.exit(1), 10_000).unref();

@@ -1,12 +1,14 @@
 import type { PrismaClient } from '@hookly/db';
 import {
   checkWebhookUrl,
+  logger,
   MAX_DELIVERY_ATTEMPTS,
   webhookHeaders,
   type UrlPolicy,
 } from '@hookly/shared';
 import { retryDelaySeconds } from './backoff.js';
 import type { Deliver, DeliveryContext } from './handler.js';
+import { metrics } from './metrics.js';
 import { DELETE, retryIn } from './poller.js';
 
 export const REQUEST_TIMEOUT_MS = 10_000;
@@ -91,9 +93,10 @@ export function createDeliver({
   }
 
   return async (delivery, attempt) => {
+    const log = logger.child({ eventId: delivery.eventId, deliveryId: delivery.id, attempt });
     if (delivery.endpoint.status === 'disabled') {
       await db.delivery.update({ where: { id: delivery.id }, data: { status: 'failed' } });
-      console.info(`delivery ${delivery.id}: endpoint disabled, marked failed without sending`);
+      log.warn(metrics({ DeliveryFailed: 1 }), 'endpoint disabled; marked failed without sending');
       return DELETE;
     }
 
@@ -133,13 +136,23 @@ export function createDeliver({
       ? DELETE
       : retryIn(exhausted ? 0 : retryDelaySeconds(attempt + 1, retryDelayScale));
 
-    console.info(
-      `delivery ${delivery.id} attempt ${attempt}: ${result.statusCode ?? '-'} in ${result.durationMs}ms` +
-        (result.error ? ` (${result.error})` : '') +
-        (gone ? '; endpoint disabled' : '') +
-        (exhausted ? '; out of attempts, marked failed, moving to DLQ' : '') +
-        (outcome.action === 'retry' && !exhausted ? `; retry in ${outcome.delaySeconds}s` : ''),
-    );
+    const failed = gone || blocked || exhausted;
+    const fields = {
+      statusCode: result.statusCode,
+      durationMs: result.durationMs,
+      error: result.error,
+      ...(outcome.action === 'retry' && !exhausted && { retryInSeconds: outcome.delaySeconds }),
+      ...metrics({
+        DeliverySucceeded: succeeded ? 1 : 0,
+        DeliveryFailed: failed ? 1 : 0,
+        DeliveryLatency: result.durationMs,
+      }),
+    };
+    if (succeeded) log.info(fields, 'delivered');
+    else if (gone) log.warn(fields, 'receiver answered 410; endpoint disabled, delivery failed');
+    else if (blocked) log.warn(fields, 'url blocked; delivery failed');
+    else if (exhausted) log.warn(fields, 'out of attempts; delivery failed, message moving to DLQ');
+    else log.info(fields, 'attempt failed; will retry');
     return outcome;
   };
 }

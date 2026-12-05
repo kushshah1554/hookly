@@ -6,6 +6,7 @@ import {
   checkWebhookUrl,
   createEndpointSchema,
   generateEndpointSecret,
+  logger,
   updateEndpointSchema,
   type UrlPolicy,
 } from '@hookly/shared';
@@ -100,7 +101,10 @@ export function endpointsRouter(deps: QueueDeps, urlPolicy: UrlPolicy) {
     });
     // Committed: if the send fails the delivery stays pending and the sweeper sends it.
     await enqueueDeliveries(deps, [delivery.id]).catch((err: unknown) =>
-      console.error('enqueue failed', err),
+      logger.error(
+        { err, eventId: event.id, deliveryId: delivery.id },
+        'enqueue failed; sweeper will retry',
+      ),
     );
     res.status(202).json({ id: event.id });
   });

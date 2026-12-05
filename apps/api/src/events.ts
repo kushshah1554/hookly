@@ -2,7 +2,12 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { Prisma, type Event } from '@hookly/db';
-import { idempotencyKeySchema, listEventsQuerySchema, publishEventSchema } from '@hookly/shared';
+import {
+  idempotencyKeySchema,
+  listEventsQuerySchema,
+  logger,
+  publishEventSchema,
+} from '@hookly/shared';
 import { HttpError, parse } from './http.js';
 import { enqueueDeliveries, type QueueDeps } from './queue.js';
 
@@ -133,8 +138,11 @@ export function eventsRouter(deps: EventsDeps) {
       enqueueDeliveries(deps, created.deliveryIds),
       archive(created.event),
     ]);
-    if (queued.status === 'rejected') console.error('enqueue failed', queued.reason);
-    if (archived.status === 'rejected') console.error('S3 archive failed', archived.reason);
+    const eventId = created.event.id;
+    if (queued.status === 'rejected')
+      logger.error({ err: queued.reason, eventId }, 'enqueue failed; sweeper will retry');
+    if (archived.status === 'rejected')
+      logger.error({ err: archived.reason, eventId }, 'S3 archive failed');
 
     res.status(202).json({ id: created.event.id });
   });

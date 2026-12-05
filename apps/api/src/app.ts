@@ -1,5 +1,5 @@
 import express from 'express';
-import type { UrlPolicy } from '@hookly/shared';
+import { logger, type UrlPolicy } from '@hookly/shared';
 import { requireApiKey } from './auth.js';
 import { deliveriesRouter } from './deliveries.js';
 import { endpointsRouter } from './endpoints.js';
@@ -23,7 +23,7 @@ export function createApp(deps: AppDeps) {
       await deps.db.$queryRaw`SELECT 1`;
       res.json({ status: 'ready' });
     } catch (err) {
-      console.error('readiness check failed', err);
+      logger.error({ err }, 'readiness check failed');
       res.status(503).json({ status: 'unavailable' });
     }
   });

@@ -1,6 +1,6 @@
 import { SendMessageBatchCommand, type SQSClient } from '@aws-sdk/client-sqs';
 import type { Prisma, PrismaClient } from '@hookly/db';
-import type { DeliveryMessage } from '@hookly/shared';
+import { logger, type DeliveryMessage } from '@hookly/shared';
 
 export type QueueDeps = { db: PrismaClient; sqs: SQSClient; queueUrl: string };
 
@@ -24,7 +24,8 @@ export async function enqueueDeliveries(
       }),
     );
     for (const s of result.Successful ?? []) if (s.Id) sent.push(s.Id);
-    for (const f of result.Failed ?? []) console.error('SQS send failed', f);
+    for (const f of result.Failed ?? [])
+      logger.error({ deliveryId: f.Id, failure: f }, 'SQS send failed');
   }
   // Only pending -> queued: the worker may already have delivered it.
   await db.delivery.updateMany({
@@ -50,6 +51,8 @@ export async function replayFailed(
     select: { id: true },
   });
   const ids = reset.map((d) => d.id);
-  await enqueueDeliveries(deps, ids).catch((err: unknown) => console.error('enqueue failed', err));
+  await enqueueDeliveries(deps, ids).catch((err: unknown) =>
+    logger.error({ err, deliveryIds: ids }, 'enqueue failed; sweeper will retry'),
+  );
   return ids;
 }

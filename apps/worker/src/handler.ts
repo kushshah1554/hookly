@@ -1,5 +1,5 @@
 import type { Delivery, Endpoint, Event, PrismaClient } from '@hookly/db';
-import { deliveryMessageSchema } from '@hookly/shared';
+import { deliveryMessageSchema, logger } from '@hookly/shared';
 import { DELETE, type Handler, type Outcome } from './poller.js';
 
 export type DeliveryContext = Delivery & { event: Event; endpoint: Endpoint };
@@ -19,7 +19,10 @@ export function createHandler({ db, deliver }: { db: PrismaClient; deliver: Deli
     const parsed = deliveryMessageSchema.safeParse(parseJson(message.Body));
     if (!parsed.success) {
       // Can never succeed, so retrying would only delay it to the DLQ for hours.
-      console.error(`dropping malformed message ${message.MessageId}: ${message.Body}`);
+      logger.error(
+        { messageId: message.MessageId, body: message.Body },
+        'dropping malformed message',
+      );
       return DELETE;
     }
     const { deliveryId } = parsed.data;
@@ -28,13 +31,16 @@ export function createHandler({ db, deliver }: { db: PrismaClient; deliver: Deli
       include: { event: true, endpoint: true },
     });
     if (!delivery) {
-      console.warn(`delivery ${deliveryId} not found (endpoint or app deleted); dropping message`);
+      logger.warn({ deliveryId }, 'delivery not found (endpoint or app deleted); dropping message');
       return DELETE;
     }
     // SQS is at-least-once: a duplicate message for a finished delivery must not send again.
     // (Replay resets a failed delivery's status before re-enqueueing, so "failed" here is a duplicate too.)
     if (delivery.status === 'succeeded' || delivery.status === 'failed') {
-      console.info(`delivery ${deliveryId} already ${delivery.status}; deleting duplicate message`);
+      logger.info(
+        { eventId: delivery.eventId, deliveryId, attempt: receiveCount, status: delivery.status },
+        'delivery already finished; deleting duplicate message',
+      );
       return DELETE;
     }
     return deliver(delivery, receiveCount);

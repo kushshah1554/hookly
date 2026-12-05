@@ -5,6 +5,7 @@ import {
   type Message,
   type SQSClient,
 } from '@aws-sdk/client-sqs';
+import { logger } from '@hookly/shared';
 
 /** What to do with a message after handling it: delete it, or make it reappear after a delay. */
 export type Outcome = { action: 'delete' } | { action: 'retry'; delaySeconds: number };
@@ -58,7 +59,7 @@ export async function runPoller({
         );
       }
     } catch (err) {
-      console.error(`message ${message.MessageId} failed; it will be redelivered`, err);
+      logger.error({ err, messageId: message.MessageId }, 'message failed; it will be redelivered');
     }
   }
 
@@ -83,7 +84,7 @@ export async function runPoller({
       messages = result.Messages ?? [];
     } catch (err) {
       if (signal.aborted) break;
-      console.error('SQS receive failed, retrying in 1s', err);
+      logger.error({ err }, 'SQS receive failed, retrying in 1s');
       await new Promise((r) => setTimeout(r, 1000));
       continue;
     }

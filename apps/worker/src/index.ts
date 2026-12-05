@@ -1,6 +1,6 @@
 import { SQSClient } from '@aws-sdk/client-sqs';
 import { createPrisma } from '@hookly/db';
-import { urlPolicyFromEnv } from '@hookly/shared';
+import { logger, urlPolicyFromEnv } from '@hookly/shared';
 import { createHandler } from './handler.js';
 import { runPoller } from './poller.js';
 import { createDeliver } from './deliver.js';
@@ -27,13 +27,13 @@ const handle = createHandler({
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {
-    console.log(`${signal} received, finishing in-flight messages`);
+    logger.info({ signal }, 'finishing in-flight messages');
     controller.abort();
   });
 }
 
 const concurrency = Number(process.env.WORKER_CONCURRENCY ?? 10);
-console.log(`worker polling with concurrency ${concurrency}`);
+logger.info({ concurrency }, 'worker polling');
 await runPoller({
   sqs,
   queueUrl: required('SQS_DELIVERY_QUEUE_URL'),
@@ -42,4 +42,4 @@ await runPoller({
   signal: controller.signal,
 });
 await db.$disconnect();
-console.log('worker stopped');
+logger.info('worker stopped');
