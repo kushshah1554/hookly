@@ -1,7 +1,8 @@
 /**
  * Creates the delivery queue, its DLQ, and the payload bucket. Safe to re-run.
  * Names come from SQS_DELIVERY_QUEUE_URL and S3_PAYLOAD_BUCKET, so they always match the API's config.
- * shortcut: hand-rolled for local Floci until Week 3, when Terraform owns these resources.
+ * Terraform (infra/terraform/envs/local) is the source of truth for these resources; this script mirrors it
+ * so `docker compose up` and CI need no Terraform. shortcut: two definitions can drift; keep them in sync.
  */
 import { CreateBucketCommand, HeadBucketCommand, S3Client } from '@aws-sdk/client-s3';
 import {
