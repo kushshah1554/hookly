@@ -10,7 +10,7 @@ import {
   type UrlPolicy,
 } from '@hookly/shared';
 import { HttpError, parse } from './http.js';
-import { enqueueDeliveries, type QueueDeps } from './queue.js';
+import { enqueueDeliveries, replayFailed, type QueueDeps } from './queue.js';
 
 const idParam = z.uuid();
 
@@ -103,6 +103,17 @@ export function endpointsRouter(deps: QueueDeps, urlPolicy: UrlPolicy) {
       console.error('enqueue failed', err),
     );
     res.status(202).json({ id: event.id });
+  });
+
+  // Bulk replay after a receiver's outage ends: every failed delivery of this endpoint.
+  router.post('/:id/replay-failed', async (req, res) => {
+    const endpoint = await findOwned(res.locals.app.id, req.params.id);
+    if (endpoint.status === 'disabled') {
+      throw new HttpError(409, 'endpoint_disabled', 'enable the endpoint before replaying');
+    }
+    // shortcut: one request enqueues them all (10 per SQS call); move to a background job if counts reach tens of thousands.
+    const ids = await replayFailed(deps, { endpointId: endpoint.id });
+    res.status(202).json({ replayed: ids.length });
   });
 
   router.delete('/:id', async (req, res) => {

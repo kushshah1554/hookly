@@ -168,6 +168,16 @@ export function Endpoints() {
     onError: (err) => toast.error(err.message),
   });
 
+  const replayFailed = useMutation({
+    mutationFn: (id: string) =>
+      api<{ replayed: number }>(`/endpoints/${id}/replay-failed`, { method: 'POST' }),
+    onSuccess: ({ replayed }) => {
+      toast.success(`Replayed ${replayed} failed ${replayed === 1 ? 'delivery' : 'deliveries'}`);
+      return queryClient.invalidateQueries({ queryKey: ['events'] });
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
@@ -201,6 +211,15 @@ export function Endpoints() {
                     onClick={() => sendTest.mutate(ep.id)}
                   >
                     Send test event
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={ep.status === 'disabled' || replayFailed.isPending}
+                    title="Re-send every failed delivery to this endpoint"
+                    onClick={() => replayFailed.mutate(ep.id)}
+                  >
+                    Replay failed
                   </Button>
                   <Button size="sm" variant="outline" onClick={() => setEditing(ep)}>
                     Edit

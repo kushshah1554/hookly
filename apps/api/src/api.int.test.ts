@@ -408,3 +408,55 @@ describe('dashboard reads', () => {
     expect(await ready.json()).toEqual({ status: 'ready' });
   });
 });
+
+describe('replay', () => {
+  /** An app with one endpoint and `count` deliveries to it, all marked failed after 8 attempts. */
+  async function failedDeliveries(count: number) {
+    const { key } = await createTestApp();
+    const endpoint = (await (
+      await call(key, 'POST', '/endpoints', {
+        url: 'https://1.1.1.1/a',
+        eventTypes: ['order.created'],
+      })
+    ).json()) as { id: string };
+    for (let i = 0; i < count; i++) await publish(key, `r-${i}`);
+    await db.delivery.updateMany({ data: { status: 'failed', attemptCount: 8 } });
+    await drainQueue();
+    const ids = (await db.delivery.findMany({ select: { id: true } })).map((d) => d.id);
+    return { key, endpointId: endpoint.id, ids };
+  }
+
+  it('re-enqueues one failed delivery, keeping its attempt count; only failed ones replay', async () => {
+    const { key, ids } = await failedDeliveries(1);
+    const res = await call(key, 'POST', `/deliveries/${ids[0]}/replay`);
+    expect(res.status).toBe(202);
+
+    const after = await db.delivery.findUniqueOrThrow({ where: { id: ids[0]! } });
+    expect(after).toMatchObject({ status: 'queued', attemptCount: 8 });
+    expect(await drainQueue()).toEqual(ids);
+    expect((await call(key, 'POST', `/deliveries/${ids[0]}/replay`)).status).toBe(409); // now queued
+  });
+
+  it('is scoped to the app and refuses a disabled endpoint', async () => {
+    const { key, endpointId, ids } = await failedDeliveries(1);
+    const other = await createTestApp('Other');
+    expect((await call(other.key, 'POST', `/deliveries/${ids[0]}/replay`)).status).toBe(404);
+    expect((await call(key, 'POST', '/deliveries/not-a-uuid/replay')).status).toBe(404);
+
+    await call(key, 'PATCH', `/endpoints/${endpointId}`, { status: 'disabled' });
+    expect((await call(key, 'POST', `/deliveries/${ids[0]}/replay`)).status).toBe(409);
+    expect((await call(key, 'POST', `/endpoints/${endpointId}/replay-failed`)).status).toBe(409);
+    expect(await drainQueue()).toEqual([]);
+  });
+
+  it('bulk-replays every failed delivery of one endpoint and nothing else', async () => {
+    const { key, endpointId, ids } = await failedDeliveries(3);
+    await db.delivery.update({ where: { id: ids[0]! }, data: { status: 'succeeded' } });
+
+    const res = await call(key, 'POST', `/endpoints/${endpointId}/replay-failed`);
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ replayed: 2 });
+    expect((await drainQueue()).toSorted()).toEqual(ids.slice(1).toSorted());
+    expect(await db.delivery.count({ where: { status: 'succeeded' } })).toBe(1);
+  });
+});

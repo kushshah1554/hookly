@@ -81,7 +81,8 @@ export function eventsRouter(deps: EventsDeps) {
             orderBy: { createdAt: 'asc' },
             include: {
               endpoint: { select: { id: true, url: true } },
-              attempts: { orderBy: [{ attemptNo: 'asc' }, { createdAt: 'asc' }] },
+              // By time: a replay starts attemptNo at 1 again.
+              attempts: { orderBy: [{ createdAt: 'asc' }, { attemptNo: 'asc' }] },
             },
           },
         },

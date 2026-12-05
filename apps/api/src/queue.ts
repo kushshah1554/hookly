@@ -1,5 +1,5 @@
 import { SendMessageBatchCommand, type SQSClient } from '@aws-sdk/client-sqs';
-import type { PrismaClient } from '@hookly/db';
+import type { Prisma, PrismaClient } from '@hookly/db';
 import type { DeliveryMessage } from '@hookly/shared';
 
 export type QueueDeps = { db: PrismaClient; sqs: SQSClient; queueUrl: string };
@@ -32,4 +32,24 @@ export async function enqueueDeliveries(
     data: { status: 'queued' },
   });
   return sent.length;
+}
+
+/**
+ * Replay: flips matching failed deliveries back to pending and enqueues a fresh message for each.
+ * Reads from PostgreSQL, the source of truth; the old DLQ message is left alone (it is only an alarm signal).
+ * One UPDATE ... RETURNING, so two concurrent replays can't both enqueue the same delivery.
+ * If the send fails the deliveries stay pending and the sweeper enqueues them.
+ */
+export async function replayFailed(
+  deps: QueueDeps,
+  where: Prisma.DeliveryWhereInput,
+): Promise<string[]> {
+  const reset = await deps.db.delivery.updateManyAndReturn({
+    where: { ...where, status: 'failed' },
+    data: { status: 'pending' },
+    select: { id: true },
+  });
+  const ids = reset.map((d) => d.id);
+  await enqueueDeliveries(deps, ids).catch((err: unknown) => console.error('enqueue failed', err));
+  return ids;
 }

@@ -1,6 +1,7 @@
 import express from 'express';
 import type { UrlPolicy } from '@hookly/shared';
 import { requireApiKey } from './auth.js';
+import { deliveriesRouter } from './deliveries.js';
 import { endpointsRouter } from './endpoints.js';
 import { eventsRouter, type EventsDeps } from './events.js';
 import { errorHandler } from './http.js';
@@ -35,6 +36,7 @@ export function createApp(deps: AppDeps) {
   });
   app.use('/endpoints', endpointsRouter(deps, deps.urlPolicy));
   app.use('/events', eventsRouter(deps));
+  app.use('/deliveries', deliveriesRouter(deps));
   app.use('/stats', statsRouter(deps.db));
 
   app.use(errorHandler);

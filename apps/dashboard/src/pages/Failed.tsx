@@ -1,5 +1,6 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
   Table,
@@ -23,6 +24,15 @@ export function Failed() {
   const { data: endpoints } = useQuery({
     queryKey: ['endpoints'],
     queryFn: () => api<{ data: Endpoint[] }>('/endpoints'),
+  });
+  const queryClient = useQueryClient();
+  const replay = useMutation({
+    mutationFn: (id: string) => api<{ id: string }>(`/deliveries/${id}/replay`, { method: 'POST' }),
+    onSuccess: () => {
+      toast.success('Delivery replayed');
+      return queryClient.invalidateQueries({ queryKey: ['events'] });
+    },
+    onError: (err) => toast.error(err.message),
   });
   const urlOf = new Map(endpoints?.data.map((e) => [e.id, e.url]));
   const failed = (query.data?.pages.flatMap((p) => p.data) ?? []).flatMap((event) =>
@@ -64,8 +74,12 @@ export function Failed() {
                 </TableCell>
                 <TableCell className="tabular-nums">{d.attemptCount}</TableCell>
                 <TableCell className="text-right">
-                  {/* Replay arrives with POST /deliveries/:id/replay on Day 18. */}
-                  <Button size="sm" variant="outline" disabled title="Replay arrives on Day 18">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={replay.isPending}
+                    onClick={() => replay.mutate(d.id)}
+                  >
                     Replay
                   </Button>
                 </TableCell>
