@@ -14,7 +14,7 @@ x-app-env: &app-env
   S3_PAYLOAD_BUCKET: hookly-payloads
 
 x-app: &app
-  image: hookly
+  image: hookly-api
   environment: *app-env
   extra_hosts:
     - 'host.docker.internal:host-gateway' # reach a Postgres running on the host
@@ -33,7 +33,7 @@ services:
 
   init-aws:
     <<: *app
-    build: .
+    build: { context: ., args: { APP: api } }
     command: ['node_modules/.bin/tsx', 'scripts/init-aws.ts']
     depends_on:
       floci:
@@ -61,8 +61,9 @@ services:
 
   worker:
     <<: *app
+    image: hookly-worker
+    build: { context: ., args: { APP: worker } }
     restart: unless-stopped
-    working_dir: /app/apps/worker
     environment:
       <<: *app-env
       WORKER_CONCURRENCY: 10
@@ -75,8 +76,9 @@ services:
 
   mock-receiver:
     <<: *app
+    image: hookly-mock-receiver
+    build: { context: ., args: { APP: mock-receiver } }
     profiles: [mock]
-    working_dir: /app/apps/mock-receiver
     ports:
       - '4000:4000'
     environment:

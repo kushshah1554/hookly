@@ -1,5 +1,7 @@
 # hookly
 
+[![CI](https://github.com/kushshah1554/hookly/actions/workflows/ci.yml/badge.svg)](https://github.com/kushshah1554/hookly/actions/workflows/ci.yml)
+
 ## Dashboard
 
 ```bash

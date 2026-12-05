@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: hookly
+          POSTGRES_PASSWORD: hookly
+          POSTGRES_DB: hookly_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U hookly" --health-interval 2s --health-timeout 5s --health-retries 15
+      floci:
+        image: floci/floci:2.5.0
+        ports: ['4566:4566']
+    env:
+      TEST_DATABASE_URL: postgresql://hookly:hookly@localhost:5432/hookly_test
+      # Floci needs no token: any credentials work.
+      AWS_ENDPOINT_URL: http://localhost:4566
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4 # version from package.json "packageManager"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm format:check
+      - run: pnpm test
+      - name: Wait for Floci
+        run: timeout 60 bash -c 'until curl -s -o /dev/null localhost:4566; do sleep 1; done'
+      - run: pnpm test:integration
+
+  docker:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        app: [api, worker, mock-receiver]
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build --build-arg APP=${{ matrix.app }} -t hookly-${{ matrix.app }} .
