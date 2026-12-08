@@ -37,7 +37,7 @@ apps
 sessions
   app_id      -> apps.id (deleted with the app)
   token_hash  sha256 of the session token, unique
-  expires_at  now + 7 days
+  expires_at  now + 7 days (the TTL; indexed)
 ```
 
 Migration: `packages/db/prisma/migrations/20261208120000_accounts/`.
@@ -72,12 +72,19 @@ The dashboard saves `token` and goes to `/api-key`, passing `apiKey` in the rout
 
 ```
 Authorization: Bearer <token>
-  starts with "hks_"  -> find the session by sha256(token); reject if it's missing or expired
+  starts with "hks_"  -> find the session by sha256(token); reject if missing; if expired, delete the row and reject
   starts with "hk_"   -> find apps by key prefix, then compare sha256(key) in constant time
   otherwise           -> 401 invalid_api_key
 ```
 
 On success it sets `res.locals.app`. For a session it also sets `res.locals.sessionId`, which is how a route knows the request came from the dashboard rather than an API key.
+
+### Expired sessions
+
+Postgres has no row TTL, so `expires_at` is the TTL and the API removes expired rows itself:
+
+- **On use:** an expired token is rejected and its row deleted in the same request.
+- **Every 30 s:** the API's sweeper (`apps/api/src/sweeper.ts`) also runs `deleteExpiredSessions`, which removes every row with `expires_at <= now`. That covers tokens nobody sends again.
 
 ### Sign out: `POST /me/logout`
 
@@ -118,7 +125,6 @@ The `/auth` router is mounted **before** the auth middleware in `apps/api/src/ap
 ## Known gaps
 
 - No rate limit on sign-in or sign-up, so password guessing isn't slowed down.
-- Expired session rows are never deleted, only ignored.
 - Sign-up says when an email is taken, so anyone can check whether an account exists.
 - One login per app: no team members, roles, password reset, or email verification.
 - Apps created before accounts (for example, the seeded Demo App) have no email and can't sign in. Sign up a new app instead.

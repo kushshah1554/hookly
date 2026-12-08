@@ -47,6 +47,7 @@ model Session {
   app       App      @relation(fields: [appId], references: [id], onDelete: Cascade)
 
   @@index([appId])
+  @@index([expiresAt]) // sweeper deletes expired rows
   @@map("sessions")
 }
 

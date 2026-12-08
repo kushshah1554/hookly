@@ -49,16 +49,24 @@ export async function createSession(db: Pick<PrismaClient, 'session'>, appId: st
   return token;
 }
 
+/** Removes expired sessions nobody presented again; the API sweeper calls this. */
+export async function deleteExpiredSessions(db: Pick<PrismaClient, 'session'>, now = new Date()) {
+  return (await db.session.deleteMany({ where: { expiresAt: { lte: now } } })).count;
+}
+
 async function appForToken(db: AppLookup, token: string) {
   if (token.startsWith(SESSION_PREFIX)) {
-    // shortcut: expired session rows are never deleted, only ignored; add a cleanup job if the table grows.
     const session = await db.session.findUnique({
       where: { tokenHash: hashApiKey(token) },
       include: { app: true },
     });
-    return session && session.expiresAt > new Date()
-      ? { app: session.app, sessionId: session.id }
-      : null;
+    if (!session) return null;
+    if (session.expiresAt <= new Date()) {
+      // deleteMany: no error if the sweeper or a parallel request already removed it.
+      await db.session.deleteMany({ where: { id: session.id } });
+      return null;
+    }
+    return { app: session.app, sessionId: session.id };
   }
   if (!isWellFormedApiKey(token)) return null;
   // Prefix is not unique, so check the hash of every candidate.

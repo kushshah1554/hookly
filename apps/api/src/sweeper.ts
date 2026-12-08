@@ -1,4 +1,5 @@
 import { logger } from '@hookly/shared';
+import { deleteExpiredSessions } from './auth.js';
 import { enqueueDeliveries, type QueueDeps } from './queue.js';
 
 export const SWEEP_INTERVAL_MS = 30_000;
@@ -24,13 +25,15 @@ export async function sweepOnce(deps: QueueDeps, now = new Date()): Promise<numb
   );
 }
 
-/** Runs sweepOnce every interval, never overlapping. Returns a stop function. */
+/** Runs sweepOnce (and expired-session cleanup) every interval, never overlapping. Returns a stop function. */
 export function startSweeper(deps: QueueDeps, intervalMs = SWEEP_INTERVAL_MS): () => void {
   let timer: NodeJS.Timeout;
   const tick = async () => {
     try {
       const n = await sweepOnce(deps);
       if (n > 0) logger.info({ count: n }, 'sweeper re-enqueued stuck deliveries');
+      const expired = await deleteExpiredSessions(deps.db);
+      if (expired > 0) logger.info({ count: expired }, 'sweeper deleted expired sessions');
     } catch (err) {
       logger.error({ err }, 'sweeper failed');
     }

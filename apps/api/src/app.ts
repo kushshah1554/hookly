@@ -20,7 +20,6 @@ export function createApp(deps: AppDeps) {
     res.json({ status: 'ok' });
   });
 
-  
   app.get('/readyz', async (_req, res) => {
     try {
       await deps.db.$queryRaw`SELECT 1`;

@@ -29,6 +29,10 @@ const db = {
   session: {
     create: async ({ data }: { data: Omit<StubSession, 'id'> }) =>
       sessions.push({ id: `s${sessions.length}`, ...data }),
+    deleteMany: async ({ where }: { where: { id: string } }) => {
+      const i = sessions.findIndex((x) => x.id === where.id);
+      if (i >= 0) sessions.splice(i, 1);
+    },
     findUnique: async ({ where }: { where: { tokenHash: string } }) => {
       const s = sessions.find((x) => x.tokenHash === where.tokenHash);
       return s && { ...s, app: apps.find((a) => a.id === s.appId) };
@@ -82,10 +86,12 @@ describe('sessions', () => {
     expect(await res.json()).toEqual({ id: 'a1' });
   });
 
-  it('rejects an expired session', async () => {
+  it('rejects an expired session and deletes its row', async () => {
     const token = await createSession(db, 'a1');
-    sessions.at(-1)!.expiresAt = new Date(Date.now() - 1000);
+    const session = sessions.at(-1)!;
+    session.expiresAt = new Date(Date.now() - 1000);
     expect((await get(`Bearer ${token}`)).status).toBe(401);
+    expect(sessions).not.toContain(session);
   });
 });
 
