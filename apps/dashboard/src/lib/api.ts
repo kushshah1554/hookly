@@ -1,11 +1,11 @@
 /** Thin client for the Hookly API. Calls go to /api/*, which Vite proxies to the API in development. */
 
-// shortcut: the API key lives in localStorage, readable by any script on the page; a real product
-// would sign users in with accounts and an httpOnly session cookie instead.
-const KEY_STORAGE = 'hookly.apiKey';
-export const getApiKey = () => localStorage.getItem(KEY_STORAGE);
-export const setApiKey = (key: string) => localStorage.setItem(KEY_STORAGE, key);
-export const clearApiKey = () => localStorage.removeItem(KEY_STORAGE);
+// shortcut: the session token lives in localStorage, readable by any script on the page; move it to
+// an httpOnly cookie if the dashboard ever loads third-party scripts.
+const TOKEN_STORAGE = 'hookly.session';
+export const getToken = () => localStorage.getItem(TOKEN_STORAGE);
+export const setToken = (token: string) => localStorage.setItem(TOKEN_STORAGE, token);
+export const clearToken = () => localStorage.removeItem(TOKEN_STORAGE);
 
 export class ApiError extends Error {
   constructor(
@@ -21,7 +21,7 @@ export async function api<T>(
   {
     method = 'GET',
     body,
-    key = getApiKey(),
+    key = getToken(),
   }: { method?: string; body?: unknown; key?: string | null } = {},
 ): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -32,8 +32,8 @@ export async function api<T>(
     },
     ...(body !== undefined && { body: JSON.stringify(body) }),
   });
-  if (res.status === 401 && key === getApiKey()) {
-    clearApiKey(); // key revoked or rotated: back to the sign-in screen
+  if (res.status === 401 && key && key === getToken()) {
+    clearToken(); // session expired or signed out elsewhere: back to the sign-in screen
     window.location.assign('/login');
   }
   if (!res.ok) {
@@ -97,3 +97,5 @@ export type Endpoint = {
   createdAt: string;
   updatedAt: string;
 };
+
+export type Me = { id: string; name: string; email: string | null; apiKeyPrefix: string };

@@ -4,7 +4,7 @@ import express from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { App } from '@hookly/db';
 import { generateApiKey } from '@hookly/shared';
-import { requireApiKey } from './auth.js';
+import { createSession, hashPassword, requireApiKey, verifyPassword } from './auth.js';
 
 const good = generateApiKey();
 const apps: App[] = [
@@ -13,14 +13,26 @@ const apps: App[] = [
     name: 'Demo',
     apiKeyHash: good.hash,
     apiKeyPrefix: good.prefix,
+    email: null,
+    passwordHash: null,
     createdAt: new Date(),
   },
 ];
-// Stub with the one Prisma call the middleware makes.
+type StubSession = { id: string; appId: string; tokenHash: string; expiresAt: Date };
+const sessions: StubSession[] = [];
+// Stub with the Prisma calls the middleware and createSession make.
 const db = {
   app: {
     findMany: async ({ where }: { where: { apiKeyPrefix: string } }) =>
       apps.filter((a) => a.apiKeyPrefix === where.apiKeyPrefix),
+  },
+  session: {
+    create: async ({ data }: { data: Omit<StubSession, 'id'> }) =>
+      sessions.push({ id: `s${sessions.length}`, ...data }),
+    findUnique: async ({ where }: { where: { tokenHash: string } }) => {
+      const s = sessions.find((x) => x.tokenHash === where.tokenHash);
+      return s && { ...s, app: apps.find((a) => a.id === s.appId) };
+    },
   },
 } as unknown as Parameters<typeof requireApiKey>[0];
 
@@ -52,11 +64,36 @@ describe('requireApiKey', () => {
     ['malformed key', 'Bearer hk_nope'],
     ['unknown key', `Bearer ${generateApiKey().key}`],
     // same prefix, different secret: must fail the hash check, not just the lookup
+    ['unknown session', 'Bearer hks_nope'],
     ['matching prefix, wrong key', `Bearer ${good.prefix}${'x'.repeat(46 - good.prefix.length)}`],
   ])('returns 401 for %s', async (_name, header) => {
     const res = await get(header);
     expect(res.status).toBe(401);
     expect(res.headers.get('www-authenticate')).toBe('Bearer');
     expect(await res.json()).toEqual({ error: 'invalid_api_key' });
+  });
+});
+
+describe('sessions', () => {
+  it('lets a session token through', async () => {
+    const token = await createSession(db, 'a1');
+    const res = await get(`Bearer ${token}`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ id: 'a1' });
+  });
+
+  it('rejects an expired session', async () => {
+    const token = await createSession(db, 'a1');
+    sessions.at(-1)!.expiresAt = new Date(Date.now() - 1000);
+    expect((await get(`Bearer ${token}`)).status).toBe(401);
+  });
+});
+
+describe('passwords', () => {
+  it('verifies the right password and rejects others', async () => {
+    const stored = await hashPassword('correct horse');
+    expect(await verifyPassword('correct horse', stored)).toBe(true);
+    expect(await verifyPassword('wrong horse', stored)).toBe(false);
+    expect(await verifyPassword('correct horse', 'garbage')).toBe(false);
   });
 });

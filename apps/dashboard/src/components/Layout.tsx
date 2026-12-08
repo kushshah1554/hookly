@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
-import { clearApiKey } from '@/lib/api';
+import { api, clearToken } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
 const links = [
@@ -9,6 +9,7 @@ const links = [
   { to: '/events', label: 'Events' },
   { to: '/endpoints', label: 'Endpoints' },
   { to: '/failed', label: 'Failed deliveries' },
+  { to: '/api-key', label: 'API key' },
 ];
 
 export function Layout() {
@@ -41,7 +42,8 @@ export function Layout() {
             size="sm"
             className="ml-auto"
             onClick={() => {
-              clearApiKey();
+              void api('/me/logout', { method: 'POST' }).catch(() => {}); // best effort
+              clearToken();
               queryClient.clear();
               void navigate('/login');
             }}

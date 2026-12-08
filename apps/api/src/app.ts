@@ -1,5 +1,6 @@
 import express from 'express';
 import { logger, type UrlPolicy } from '@hookly/shared';
+import { authRouter, meRouter } from './accounts.js';
 import { requireApiKey } from './auth.js';
 import { deliveriesRouter } from './deliveries.js';
 import { endpointsRouter } from './endpoints.js';
@@ -18,6 +19,8 @@ export function createApp(deps: AppDeps) {
   app.get('/healthz', (_req, res) => {
     res.json({ status: 'ok' });
   });
+
+  
   app.get('/readyz', async (_req, res) => {
     try {
       await deps.db.$queryRaw`SELECT 1`;
@@ -28,12 +31,10 @@ export function createApp(deps: AppDeps) {
     }
   });
 
+  app.use('/auth', authRouter(deps.db));
   app.use(requireApiKey(deps.db));
 
-  app.get('/me', (_req, res) => {
-    const { id, name } = res.locals.app;
-    res.json({ id, name });
-  });
+  app.use('/me', meRouter(deps.db));
   app.use('/endpoints', endpointsRouter(deps, deps.urlPolicy));
   app.use('/events', eventsRouter(deps));
   app.use('/deliveries', deliveriesRouter(deps));

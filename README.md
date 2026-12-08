@@ -9,13 +9,14 @@ docker compose up -d   # API on :3000
 pnpm dashboard         # http://localhost:5173 (proxies /api to the API; set API_URL to change)
 ```
 
-Sign in with your app's API key (`pnpm --filter @hookly/db exec prisma db seed` prints a fresh one).
+Sign up with an app name, email and password; the app's API key is shown once right after. Run
+`pnpm --filter @hookly/db migrate:deploy` first if your database predates accounts.
 Pages: Overview (success rate, deliveries per hour), Events (filterable, with each delivery's attempt
-timeline), Endpoints (create, edit, disable, send a test event), and Failed deliveries.
+timeline), Endpoints (create, edit, disable, send a test event), Failed deliveries, and API key
+(rotate it if you lose it; only a signed-in session can rotate, not the key itself).
 
-**Security note:** signing in with the API key, which the browser keeps in `localStorage`, is a
-portfolio shortcut. A real product would have user accounts (with roles and SSO), an httpOnly session
-cookie, and per-user audit trails, so a leaked browser session doesn't expose a key with full API access.
+**Security note:** the dashboard session token (7 days, stored hashed server-side) lives in
+`localStorage`. A real product would use an httpOnly cookie, rate-limit sign-in, and add roles/SSO.
 
 ## Infrastructure (Terraform)
 

@@ -100,6 +100,42 @@ const publish = (key: string, idempotencyKey: string, payload: object = { orderI
     { 'idempotency-key': idempotencyKey },
   );
 
+describe('accounts', () => {
+  const post = (path: string, body: unknown, token = '') => call(token, 'POST', path, body);
+
+  it('signs up, signs in, and rotates the API key', async () => {
+    const signup = await post('/auth/signup', {
+      name: 'Acme',
+      email: 'Owner@Acme.test',
+      password: 'longenough',
+    });
+    expect(signup.status).toBe(201);
+    const { token, apiKey } = (await signup.json()) as { token: string; apiKey: string };
+    expect((await call(apiKey, 'GET', '/me')).status).toBe(200);
+
+    expect(
+      (await post('/auth/signup', { name: 'x', email: 'owner@acme.test', password: 'longenough' }))
+        .status,
+    ).toBe(409);
+    expect(
+      (await post('/auth/login', { email: 'owner@acme.test', password: 'wrongpass' })).status,
+    ).toBe(401);
+    const login = await post('/auth/login', { email: 'owner@acme.test', password: 'longenough' });
+    expect(login.status).toBe(200);
+
+    // An API key cannot rotate itself; a session can, and the old key stops working.
+    expect((await post('/me/api-key/rotate', {}, apiKey)).status).toBe(403);
+    const rotate = await post('/me/api-key/rotate', {}, token);
+    expect(rotate.status).toBe(200);
+    const { apiKey: newKey } = (await rotate.json()) as { apiKey: string };
+    expect((await call(apiKey, 'GET', '/me')).status).toBe(401);
+    expect((await call(newKey, 'GET', '/me')).status).toBe(200);
+
+    expect((await post('/me/logout', {}, token)).status).toBe(204);
+    expect((await call(token, 'GET', '/me')).status).toBe(401);
+  });
+});
+
 describe('POST /events', () => {
   it('returns the same event id when the idempotency key is reused', async () => {
     const { key } = await createTestApp();

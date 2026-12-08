@@ -9,8 +9,9 @@ export default defineConfig({
   server: {
     port: 5173,
     // The dashboard calls /api/*; proxying to the API avoids CORS in development.
+    // Regex, not '/api': a plain prefix also matches page routes like /api-key.
     proxy: {
-      '/api': {
+      '^/api/': {
         target: process.env.API_URL ?? 'http://localhost:3000',
         rewrite: (p) => p.replace(/^\/api/, ''),
       },
