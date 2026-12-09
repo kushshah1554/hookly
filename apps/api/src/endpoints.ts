@@ -75,6 +75,18 @@ export function endpointsRouter(deps: QueueDeps, urlPolicy: UrlPolicy) {
     res.json(toPublic(endpoint));
   });
 
+  // New signing secret; the old one stops working at once. Deliveries the receiver rejects (401)
+  // in the meantime are retried, so nothing is lost while it switches to the new secret.
+  // shortcut: no overlap window; sign with old and new for a while (verify already accepts several v1=) if receivers need zero 401s.
+  router.post('/:id/rotate-secret', async (req, res) => {
+    const existing = await findOwned(res.locals.app.id, req.params.id);
+    const endpoint = await db.endpoint.update({
+      where: { id: existing.id },
+      data: { secret: generateEndpointSecret() },
+    });
+    res.json({ ...toPublic(endpoint), secret: endpoint.secret });
+  });
+
   // Sends a `hookly.test` event to this one endpoint only, whatever event types it subscribes to.
   router.post('/:id/test', async (req, res) => {
     const endpoint = await findOwned(res.locals.app.id, req.params.id);

@@ -1,4 +1,5 @@
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -22,33 +23,41 @@ import { api, type EventPage } from '@/lib/api';
 import { formatTime, shortId } from '@/lib/format';
 
 const STATUSES = ['pending', 'queued', 'succeeded', 'failed'] as const;
+const PAGE_SIZE = 10;
 
 export function Events() {
   // Filters live in the URL so a filtered list can be shared or bookmarked.
   const [params, setParams] = useSearchParams();
   const type = params.get('type') ?? '';
   const status = params.get('status') ?? '';
-  const setFilter = (name: string, value: string) =>
+  // Cursor of each page visited so far; the API pages forward only, so Previous pops this stack.
+  const [cursors, setCursors] = useState<string[]>(['']);
+  const page = cursors.length;
+  const setFilter = (name: string, value: string) => {
+    if (value === (params.get(name) ?? '')) return;
+    setCursors(['']); // a new filter starts again at page 1
     setParams((p) => {
       if (value) p.set(name, value);
       else p.delete(name);
       return p;
     });
+  };
 
-  const query = useInfiniteQuery({
-    queryKey: ['events', { type, status }],
-    queryFn: ({ pageParam }) => {
-      const qs = new URLSearchParams({ limit: '25' });
+  const cursor = cursors.at(-1) ?? '';
+  const query = useQuery({
+    queryKey: ['events', { type, status, cursor }],
+    queryFn: () => {
+      const qs = new URLSearchParams({ limit: String(PAGE_SIZE) });
       if (type) qs.set('type', type);
       if (status) qs.set('status', status);
-      if (pageParam) qs.set('cursor', pageParam);
+      if (cursor) qs.set('cursor', cursor);
       return api<EventPage>(`/events?${qs}`);
     },
-    initialPageParam: '',
-    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    placeholderData: keepPreviousData, // keep the old page on screen while the next one loads
     refetchInterval: 10_000,
   });
-  const events = query.data?.pages.flatMap((p) => p.data) ?? [];
+  const events = query.data?.data ?? [];
+  const nextCursor = query.data?.nextCursor;
 
   return (
     <div className="space-y-4">
@@ -126,15 +135,25 @@ export function Events() {
           </TableBody>
         </Table>
       </div>
-      {query.hasNextPage && (
+      <div className="flex items-center justify-end gap-3">
+        <span className="text-sm text-muted-foreground">Page {page}</span>
         <Button
           variant="outline"
-          onClick={() => void query.fetchNextPage()}
-          disabled={query.isFetchingNextPage}
+          size="sm"
+          disabled={page === 1}
+          onClick={() => setCursors((c) => c.slice(0, -1))}
         >
-          {query.isFetchingNextPage ? 'Loading…' : 'Load more'}
+          Previous
         </Button>
-      )}
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={!nextCursor || query.isPlaceholderData}
+          onClick={() => nextCursor && setCursors((c) => [...c, nextCursor])}
+        >
+          Next
+        </Button>
+      </div>
     </div>
   );
 }

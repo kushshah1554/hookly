@@ -221,6 +221,29 @@ describe('POST /endpoints', () => {
   });
 });
 
+describe('POST /endpoints/:id/rotate-secret', () => {
+  it('replaces the secret, and only for the owning app', async () => {
+    const { key } = await createTestApp();
+    const created = (await (
+      await call(key, 'POST', '/endpoints', { url: 'https://1.1.1.1/a', eventTypes: ['a.b'] })
+    ).json()) as { id: string; secret: string };
+
+    const res = await call(key, 'POST', `/endpoints/${created.id}/rotate-secret`);
+    expect(res.status).toBe(200);
+    const { secret } = (await res.json()) as { secret: string };
+    expect(secret).toMatch(/^whsec_/);
+    expect(secret).not.toBe(created.secret);
+    expect((await db.endpoint.findUniqueOrThrow({ where: { id: created.id } })).secret).toBe(
+      secret,
+    );
+
+    const other = await createTestApp('Other');
+    expect((await call(other.key, 'POST', `/endpoints/${created.id}/rotate-secret`)).status).toBe(
+      404,
+    );
+  });
+});
+
 describe('sweeper', () => {
   it('re-enqueues only deliveries stuck in pending for over 60 seconds', async () => {
     const { app } = await createTestApp();

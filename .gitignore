@@ -11,3 +11,7 @@ coverage/
 *.tfstate.*
 floci.env
 packages/db/generated/
+
+# Local test apps (standalone; not part of Hookly)
+senderApp/
+receiverApp/

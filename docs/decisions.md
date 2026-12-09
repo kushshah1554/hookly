@@ -38,7 +38,7 @@ Keys are `hk_` plus 32 random bytes (base64url), shown once at creation. The dat
 
 ### Endpoint signing secrets are stored in plain text
 
-Unlike API keys, `whsec_…` secrets can't be hashed: the worker needs the raw value to compute each HMAC signature. So they're stored as-is, returned only on create and on a single-endpoint `GET`, and never put in queue messages or list responses. The next step up would be encrypting them at rest with AWS KMS, so a database dump alone isn't enough to forge webhooks.
+Unlike API keys, `whsec_…` secrets can't be hashed: the worker needs the raw value to compute each HMAC signature. So they're stored as-is, returned only on create, on a single-endpoint `GET`, and by `POST /endpoints/:id/rotate-secret`, and never put in queue messages or list responses. Rotation replaces the secret at once with no overlap window: deliveries the receiver rejects while it switches are retried, so none are lost. Signing with old and new together for a while (receivers already accept several `v1=` values) is the upgrade if a receiver can't tolerate those 401s. The next step up would be encrypting them at rest with AWS KMS, so a database dump alone isn't enough to forge webhooks.
 
 ### SSRF protection: resolve the host and block private ranges
 

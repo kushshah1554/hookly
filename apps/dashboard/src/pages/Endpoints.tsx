@@ -111,6 +111,52 @@ function EndpointDialog({
   );
 }
 
+function RotateSecretDialog({
+  endpoint,
+  onClose,
+  onRotated,
+}: {
+  endpoint: Endpoint | undefined;
+  onClose: () => void;
+  onRotated: (secret: string) => void;
+}) {
+  const rotate = useMutation({
+    mutationFn: (id: string) =>
+      api<{ secret: string }>(`/endpoints/${id}/rotate-secret`, { method: 'POST' }),
+    onSuccess: ({ secret }) => {
+      onClose();
+      onRotated(secret);
+    },
+    onError: (err) => toast.error(err.message),
+  });
+  return (
+    <Dialog open={endpoint !== undefined} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Rotate signing secret?</DialogTitle>
+          <DialogDescription>
+            The current secret stops working immediately for <code>{endpoint?.url}</code>. Until
+            your receiver uses the new one it will reject deliveries; Hookly retries them, so none
+            are lost.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="destructive"
+            disabled={rotate.isPending}
+            onClick={() => endpoint && rotate.mutate(endpoint.id)}
+          >
+            {rotate.isPending ? 'Rotating…' : 'Rotate'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function SecretDialog({ secret, onClose }: { secret: string | null; onClose: () => void }) {
   return (
     <Dialog open={secret !== null} onOpenChange={(o) => !o && onClose()}>
@@ -148,6 +194,7 @@ export function Endpoints() {
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<Endpoint | undefined>();
   const [secret, setSecret] = useState<string | null>(null);
+  const [rotating, setRotating] = useState<Endpoint | undefined>();
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['endpoints'] });
 
   const update = useMutation({
@@ -224,6 +271,9 @@ export function Endpoints() {
                   <Button size="sm" variant="outline" onClick={() => setEditing(ep)}>
                     Edit
                   </Button>
+                  <Button size="sm" variant="outline" onClick={() => setRotating(ep)}>
+                    Rotate secret
+                  </Button>
                   <Button
                     size="sm"
                     variant={ep.status === 'active' ? 'destructive' : 'outline'}
@@ -272,6 +322,11 @@ export function Endpoints() {
           onSubmit={(values) => update.mutateAsync({ id: editing.id, ...values })}
         />
       )}
+      <RotateSecretDialog
+        endpoint={rotating}
+        onClose={() => setRotating(undefined)}
+        onRotated={setSecret}
+      />
       <SecretDialog secret={secret} onClose={() => setSecret(null)} />
     </div>
   );
