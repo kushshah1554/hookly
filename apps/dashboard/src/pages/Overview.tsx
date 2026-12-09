@@ -375,7 +375,7 @@ export function Overview() {
           >
             <span
               aria-hidden
-              className="absolute inset-0 opacity-20 [background-image:radial-gradient(white_1.5px,transparent_1.5px)] [background-size:14px_14px] [mask-image:linear-gradient(to_left,black,transparent)]"
+              className="absolute inset-0 opacity-20 bg-[radial-gradient(white_1.5px,transparent_1.5px)] bg-size-[14px_14px] mask-[linear-gradient(to_left,black,transparent)]"
             />
             <span className="relative font-heading text-xl leading-tight font-bold">
               All
