@@ -2,12 +2,21 @@
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
 @import '@fontsource-variable/geist';
+@import '@fontsource-variable/roboto-slab';
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-heading: var(--font-sans);
+  --font-heading: 'Roboto Slab Variable', Georgia, serif;
   --font-sans: 'Geist Variable', sans-serif;
+  --color-page: var(--page);
+  --color-coral: var(--coral);
+  --color-teal: var(--teal);
+  --color-mustard: var(--mustard);
+  --color-mint: var(--mint);
+  --color-cocoa: var(--cocoa);
+  --color-cobalt: var(--cobalt);
+  --shadow-soft: 0 18px 40px -18px rgb(120 70 40 / 0.25);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -49,38 +58,47 @@
 }
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  /* Warm palette: beige sidebar, coral accent, teal / mustard / mint highlights. */
+  --page: #e9a789;
+  --coral: #ee5a3c;
+  --teal: #6bbbb1;
+  --mustard: #f5b63d;
+  --mint: #e7f4f1;
+  --cocoa: #9c6b4e;
+  --cobalt: #4f7fd9;
+
+  --background: #ffffff;
+  --foreground: #221d1a;
+  --card: #ffffff;
+  --card-foreground: #221d1a;
+  --popover: #ffffff;
+  --popover-foreground: #221d1a;
+  --primary: #ee5a3c;
+  --primary-foreground: #ffffff;
+  --secondary: #f4ede6;
+  --secondary-foreground: #221d1a;
+  --muted: #f6f1ec;
+  --muted-foreground: #8b8079;
+  --accent: #f4ede6;
+  --accent-foreground: #221d1a;
+  --destructive: #e04a33;
+  --border: #ece4dc;
+  --input: #e6ddd4;
+  --ring: #ee5a3c;
+  --chart-1: #f5b63d;
+  --chart-2: #ee5a3c;
+  --chart-3: #6bbbb1;
+  --chart-4: #4f7fd9;
+  --chart-5: #9c6b4e;
+  --radius: 0.875rem;
+  --sidebar: #f3ebe3;
+  --sidebar-foreground: #221d1a;
+  --sidebar-primary: #ee5a3c;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #ebe0d5;
+  --sidebar-accent-foreground: #221d1a;
+  --sidebar-border: #e6dacd;
+  --sidebar-ring: #ee5a3c;
 }
 
 .dark {

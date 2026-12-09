@@ -41,12 +41,12 @@ export function Failed() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-semibold">Failed deliveries</h1>
+      <h1 className="font-heading text-3xl font-bold tracking-tight">Failed deliveries</h1>
       <p className="text-sm text-muted-foreground">
         Deliveries that ran out of attempts, hit a 410, or went to a disabled endpoint.
       </p>
       {query.error && <p className="text-destructive">Could not load: {query.error.message}</p>}
-      <div className="rounded-lg border bg-background">
+      <div className="overflow-hidden rounded-2xl border bg-card px-3 shadow-soft">
         <Table>
           <TableHeader>
             <TableRow>

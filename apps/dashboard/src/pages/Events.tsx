@@ -61,7 +61,7 @@ export function Events() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-semibold">Events</h1>
+      <h1 className="font-heading text-3xl font-bold tracking-tight">Events</h1>
       <div className="flex flex-wrap gap-3">
         <Input
           aria-label="Filter by event type"
@@ -92,7 +92,7 @@ export function Events() {
       {query.error && (
         <p className="text-destructive">Could not load events: {query.error.message}</p>
       )}
-      <div className="rounded-lg border bg-background">
+      <div className="overflow-hidden rounded-2xl border bg-card px-3 shadow-soft">
         <Table>
           <TableHeader>
             <TableRow>

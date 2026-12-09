@@ -228,11 +228,11 @@ export function Endpoints() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">Endpoints</h1>
+        <h1 className="font-heading text-3xl font-bold tracking-tight">Endpoints</h1>
         <Button onClick={() => setCreating(true)}>Add endpoint</Button>
       </div>
       {error && <p className="text-destructive">Could not load endpoints: {error.message}</p>}
-      <div className="rounded-lg border bg-background">
+      <div className="overflow-hidden rounded-2xl border bg-card px-3 shadow-soft">
         <Table>
           <TableHeader>
             <TableRow>
@@ -250,43 +250,45 @@ export function Endpoints() {
                 <TableCell>
                   <StatusBadge status={ep.status} />
                 </TableCell>
-                <TableCell className="space-x-2 text-right whitespace-nowrap">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={ep.status === 'disabled' || sendTest.isPending}
-                    onClick={() => sendTest.mutate(ep.id)}
-                  >
-                    Send test event
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={ep.status === 'disabled' || replayFailed.isPending}
-                    title="Re-send every failed delivery to this endpoint"
-                    onClick={() => replayFailed.mutate(ep.id)}
-                  >
-                    Replay failed
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => setEditing(ep)}>
-                    Edit
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => setRotating(ep)}>
-                    Rotate secret
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={ep.status === 'active' ? 'destructive' : 'outline'}
-                    disabled={update.isPending}
-                    onClick={() =>
-                      update.mutate({
-                        id: ep.id,
-                        status: ep.status === 'active' ? 'disabled' : 'active',
-                      })
-                    }
-                  >
-                    {ep.status === 'active' ? 'Disable' : 'Enable'}
-                  </Button>
+                <TableCell>
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={ep.status === 'disabled' || sendTest.isPending}
+                      onClick={() => sendTest.mutate(ep.id)}
+                    >
+                      Send test event
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={ep.status === 'disabled' || replayFailed.isPending}
+                      title="Re-send every failed delivery to this endpoint"
+                      onClick={() => replayFailed.mutate(ep.id)}
+                    >
+                      Replay failed
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => setEditing(ep)}>
+                      Edit
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => setRotating(ep)}>
+                      Rotate secret
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={ep.status === 'active' ? 'destructive' : 'outline'}
+                      disabled={update.isPending}
+                      onClick={() =>
+                        update.mutate({
+                          id: ep.id,
+                          status: ep.status === 'active' ? 'disabled' : 'active',
+                        })
+                      }
+                    >
+                      {ep.status === 'active' ? 'Disable' : 'Enable'}
+                    </Button>
+                  </div>
                 </TableCell>
               </TableRow>
             ))}

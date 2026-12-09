@@ -55,7 +55,7 @@ export function EventDetailPage() {
         <Link to="/events" className="text-sm text-muted-foreground hover:underline">
           ← Events
         </Link>
-        <h1 className="mt-1 text-2xl font-semibold">
+        <h1 className="mt-1 font-heading text-3xl font-bold tracking-tight">
           <span className="font-mono">{event.type}</span>
         </h1>
         <p className="font-mono text-xs text-muted-foreground">
